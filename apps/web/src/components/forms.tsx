@@ -17,8 +17,9 @@ import {
   type Category,
 } from '@folio/shared';
 import { api, useSave, today } from '../lib';
-import { Dialog, Field, AmountField, amount, str } from './ui';
+import { Dialog, Field, Money, AmountField, amount, str } from './ui';
 import { useCurrency } from '../currency';
+import { useWorkspace } from '../App';
 import { SearchableSelect } from './SearchableSelect';
 import { TagInput } from './TagInput';
 
@@ -40,6 +41,9 @@ export function AccountDialog({
   loan?: boolean;
   card?: boolean;
 }) {
+  const { data } = useWorkspace();
+  const [limitId, setLimitId] = useState(existing?.card?.limit_id ?? '');
+  const shared = data.card_limits.find((l) => l.id === limitId);
   const save = useSave(),
     navigate = useNavigate(),
     currency = useCurrency(),
@@ -75,7 +79,10 @@ export function AccountDialog({
           card:
             type === 'credit_card'
               ? {
-                  credit_limit: amount(f, 'credit_limit'),
+                  limit_id: shared?.id ?? null,
+                  credit_limit: shared
+                    ? (existing?.card?.credit_limit ?? shared.credit_limit)
+                    : amount(f, 'credit_limit'),
                   statement_day: Number(str(f, 'statement_day')),
                   due_day: Number(str(f, 'due_day')),
                   opening_date: str(f, 'opening_date'),
@@ -140,6 +147,27 @@ export function AccountDialog({
           <p className="hint">
             Use a nickname only. Never enter a full card number, security code or PIN.
           </p>
+          {data.card_limits.length > 0 && (
+            <Field
+              label="Limit type"
+              hint={
+                shared
+                  ? 'All cards in this group draw from the same limit. Manage the group on Credit cards.'
+                  : 'Use a shared limit for cards that draw on the same credit line.'
+              }
+            >
+              <select value={limitId} onChange={(e) => setLimitId(e.target.value)}>
+                <option value="">Individual limit</option>
+                {data.card_limits
+                  .filter((l) => !existing?.archived || l.id === existing.card?.limit_id)
+                  .map((l) => (
+                    <option key={l.id} value={l.id}>
+                      Shared · {l.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
           <div className="form-grid">
             <Field label="Last four digits (optional)">
               <input
@@ -151,11 +179,20 @@ export function AccountDialog({
                 defaultValue={existing?.card?.last_four}
               />
             </Field>
-            <AmountField
-              label="Credit limit"
-              name="credit_limit"
-              value={existing?.card?.credit_limit}
-            />
+            {shared ? (
+              <div className="field">
+                <span>Shared limit</span>
+                <strong>
+                  <Money value={shared.credit_limit} />
+                </strong>
+              </div>
+            ) : (
+              <AmountField
+                label="Credit limit"
+                name="credit_limit"
+                value={existing?.card?.credit_limit}
+              />
+            )}
             <Field label="Statement day">
               <input
                 type="number"

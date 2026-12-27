@@ -56,7 +56,7 @@ The administrator sees **Admin monitor** in the sidebar (or the mobile **More** 
 
 ## Credit cards
 
-On an existing local installation, run `npm run db:migrate:local` once to apply `0008_credit_cards.sql`. Open **Credit cards** in the sidebar or **More → Credit cards** on mobile. You can also open it from **Accounts**.
+On an existing local installation, run `npm run db:migrate:local` to apply pending migrations through `0009_shared_card_limits.sql`. Open **Credit cards** in the sidebar or **More → Credit cards** on mobile. You can also open it from **Accounts**.
 
 1. Choose **Add credit card**. Enter a nickname, credit limit, statement day and payment due day. The last four digits are optional. Keep full numbers, PINs and security codes out of Folio.
 2. Set **Track from** to the first day you want to record. Enter any debt already outstanding as a positive **Opening debt**. For an existing unpaid bill, start on its closing date with the amount owed at that time and add subsequent activity only. The opening debt reduces net worth without creating an expense.
@@ -66,7 +66,15 @@ On an existing local installation, run `npm run db:migrate:local` once to apply 
 
 Folio estimates the last 12 statements using recorded posting dates. Closing dates are inclusive. The next occurrence of the due day after each close is used, with days beyond month-end moved to the last day of that month. Payments and refunds are applied to the oldest charges first. Overdue amounts are unpaid statement balances past the estimated date. Your issuer determines actual due dates, minimum payments, fees and refund treatment. Changing cycle settings or past entries recalculates statement history. Folio has no issuer connection and sends no payments.
 
-The API and JSON backup use account type `credit_card` with a `card` object and a signed opening balance. Negative balances represent debt. Card refunds use transaction type `refund` and an expense category. Payments use `transfer`. The D1 migration extends existing account and transaction rows with `credit_cards` and `card_refunds` tables. Use the API or JSON export for the complete ledger, since the parent tables alone omit these distinctions.
+### Shared credit limits
+
+When an issuer gives several cards one credit line, choose **Credit cards → Create shared limit**. Enter a name and the total limit once, select the cards and save. You can also create a limit first and select it under **Limit type** when adding or editing a card. Cards with the same individual limit stay independent until you link them.
+
+For example, two cards with ₹10,000 and ₹15,000 outstanding against a shared ₹1,00,000 limit both show ₹75,000 available. The page counts the limit once. Each card keeps its own transactions, statement and due dates. Payments and refunds free up shared credit as they reduce that card’s debt. Any excess stays on that card. Linking cards leaves net worth unchanged.
+
+Use **Edit** beside the shared limit to change the amount or which cards share it. Unchecking a card or removing the group restores individual limits and keeps all activity. For cards added directly to a group, the original shared amount is saved as the individual limit. You can edit it after unlinking. A group with no active cards is excluded from available credit.
+
+The API and JSON backup use account type `credit_card` with a `card` object and a signed opening balance. Negative balances represent debt. The optional `card.limit_id` links to a row in `card_limits`. Card refunds use transaction type `refund` and an expense category. Payments use `transfer`. The D1 migrations extend account and transaction rows with `credit_cards` and `card_refunds` tables. Use the API or JSON export for the complete ledger, since the parent tables alone omit these distinctions.
 
 ## Loan types and private records
 

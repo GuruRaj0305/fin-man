@@ -18,6 +18,7 @@ import {
 } from '@folio/shared';
 
 export const tables = [
+  'card_limits',
   'accounts',
   'categories',
   'transactions',
@@ -38,6 +39,7 @@ const referenceKeys = new Set([
   'id',
   'account_id',
   'to_account_id',
+  'limit_id',
   'category_id',
   'loan_id',
   'repayment_id',
@@ -70,13 +72,21 @@ export function decode(table: Table, row: Row, userId: number): Row {
       row.type = 'credit_card';
       row.card = {
         credit_limit: row.credit_limit,
+        ...(row.limit_id ? { limit_id: row.limit_id } : {}),
         statement_day: row.statement_day,
         due_day: row.due_day,
         opening_date: row.opening_date,
         last_four: row.last_four,
       };
     }
-    for (const key of ['credit_limit', 'statement_day', 'due_day', 'opening_date', 'last_four'])
+    for (const key of [
+      'credit_limit',
+      'statement_day',
+      'due_day',
+      'opening_date',
+      'last_four',
+      'limit_id',
+    ])
       delete row[key];
   }
   if (table === 'transactions') {
@@ -92,7 +102,7 @@ export async function loadData(db: D1Database, userId: number): Promise<Dataset>
     ...tables.map((t) => {
       const sql =
         t === 'accounts'
-          ? 'SELECT a.*, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id WHERE a.user_id=?'
+          ? 'SELECT a.*, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four, c.limit_id FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id WHERE a.user_id=?'
           : t === 'transactions'
             ? 'SELECT t.*, r.id AS refund_id FROM transactions t LEFT JOIN card_refunds r ON t.id=r.id WHERE t.user_id=?'
             : `SELECT * FROM ${t} WHERE user_id=?`;
@@ -204,14 +214,18 @@ export function writeRows(
       );
     const details = chunk
       .filter((r) => (table === 'accounts' ? r.card : r.type === 'refund'))
-      .map((r) => ({
-        id: storageId(userId, String(r.id)),
-        ...(r.card as Row | undefined),
-      }));
+      .map((r) => {
+        const card = r.card as Account['card'];
+        return {
+          id: storageId(userId, String(r.id)),
+          ...card,
+          ...(card?.limit_id ? { limit_id: storageId(userId, card.limit_id) } : {}),
+        };
+      });
     if (!details.length) continue;
     const fields =
       table === 'accounts'
-        ? ['credit_limit', 'statement_day', 'due_day', 'opening_date', 'last_four']
+        ? ['credit_limit', 'statement_day', 'due_day', 'opening_date', 'last_four', 'limit_id']
         : [];
     writes.push(
       db
@@ -293,6 +307,11 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
   }
   assert((a.type === 'credit_card') === !!a.card, 'Provide card terms only for a credit card');
   if (a.card) {
+    if (a.card.limit_id)
+      assert(
+        data.card_limits.some((l) => l.id === a.card?.limit_id) && a.currency === data.currency,
+        'Select an existing shared limit in your workspace currency',
+      );
     assert(a.opening_balance <= 0, 'Card opening debt must be recorded as a negative balance');
     assert(
       !/\d{13,19}/.test(a.name.replace(/[ -]/g, '')),
@@ -484,6 +503,14 @@ export function validateDataset(d: Dataset) {
       new Set(d[table].map((r) => r.id)).size === d[table].length,
       `Duplicate IDs in ${table}`,
     );
+  assert(d.card_limits.length <= 2000, 'A workspace can have up to 2,000 shared limits');
+  const names = d.card_limits.map((l) => l.name.toLowerCase());
+  assert(new Set(names).size === names.length, 'Choose a different shared limit name');
+  for (const limit of d.card_limits)
+    assert(
+      !/\d{13,19}/.test(limit.name.replace(/[ -]/g, '')),
+      'Use a nickname for the shared limit',
+    );
   validatePrivateLoans(d);
   const catKeys = d.categories.map((c) => `${c.type}:${c.name.toLowerCase()}`);
   assert(new Set(catKeys).size === catKeys.length, 'Duplicate category names');
@@ -669,15 +696,31 @@ export function overview(data: Dataset, month: string, today: string) {
     .filter((l) => l.loan.currency === currency && l.loan.start_date! <= asOf)
     .reduce((s, l) => s + l.outstanding, 0);
   const personal = personalLoanTotals(baseTx, asOf, data.private_loans);
-  // Investment accounts can hold cash; portfolio holdings represent separate manually tracked assets.
-  // Card balances are signed. Debt reduces net worth here exactly once.
+  // Split by account before adding balances so an overdrawn account or
+  // a card in credit stays visible. Use the same cutoff as net-worth history.
+  const balances = {
+    cash: 0,
+    bank: 0,
+    savings: 0,
+    investment_cash: 0,
+    card_credit: 0,
+    negative_accounts: 0,
+  };
+  let cardOutstanding = 0;
+  for (const a of accounts) {
+    if (a.type === 'loan' || a.currency !== currency || starts.get(a.id)! > asOf) continue;
+    if (a.type === 'credit_card') {
+      if (a.balance < 0) cardOutstanding -= a.balance;
+      else balances.card_credit += a.balance;
+    } else if (a.balance < 0) balances.negative_accounts -= a.balance;
+    else if (a.type === 'investment') balances.investment_cash += a.balance;
+    else balances[a.type] += a.balance;
+  }
+  const money = balances.cash + balances.bank + balances.savings;
+  const totalLoans = loanOutstanding + personal.borrowed;
   const assets =
-    accounts
-      .filter((a) => a.type !== 'loan' && a.currency === currency && starts.get(a.id)! <= asOf)
-      .reduce((s, a) => s + a.balance, 0) + investmentValue;
-  const cardOutstanding = accounts
-    .filter((a) => a.card && a.currency === currency && starts.get(a.id)! <= asOf)
-    .reduce((sum, a) => sum + Math.max(0, -a.balance), 0);
+    money + balances.investment_cash + investmentValue + personal.lent + balances.card_credit;
+  const debt = totalLoans + cardOutstanding + balances.negative_accounts;
   const monthlyTx = baseTx.filter((t) => t.date.startsWith(month));
   const income = monthlyTx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
     expense = monthlyTx.reduce((s, t) => s + netExpense(t), 0);
@@ -754,7 +797,8 @@ export function overview(data: Dataset, month: string, today: string) {
     month,
     as_of: asOf,
     currency,
-    net_worth: assets - loanOutstanding + personal.lent - personal.borrowed,
+    net_worth: assets - debt,
+    breakdown: { ...balances, money, total_loans: totalLoans, assets, debt },
     personal_lent: personal.lent,
     personal_borrowed: personal.borrowed,
     income,

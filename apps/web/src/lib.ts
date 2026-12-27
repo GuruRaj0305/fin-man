@@ -112,6 +112,18 @@ export type Overview = {
   as_of: string;
   currency: string;
   net_worth: number;
+  breakdown: {
+    cash: number;
+    bank: number;
+    savings: number;
+    investment_cash: number;
+    card_credit: number;
+    negative_accounts: number;
+    money: number;
+    total_loans: number;
+    assets: number;
+    debt: number;
+  };
   income: number;
   expense: number;
   savings_rate: number;

@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler, type Request, type Response } from '
 import { z, ZodError, type ZodTypeAny } from 'zod';
 import {
   accountInput,
+  cardLimitInput,
   categoryInput,
   transactionInput,
   holdingInput,
@@ -234,6 +235,58 @@ export function createApp(env: Env) {
     });
   });
 
+  // Link several existing cards in one transaction. Their individual limits
+  // remain available if the owner later separates them.
+  async function saveCardLimit(req: Request, res: Response) {
+    const userId = res.locals.user.id;
+    const { card_ids, ...terms } = cardLimitInput.parse(req.body);
+    const data = await loadData(env.DB, userId);
+    const id = req.method === 'PUT' ? parseId(req) : crypto.randomUUID();
+    const old = data.card_limits.find((l) => l.id === id);
+    if (req.method === 'PUT' && !old) return fail(res, 'NOT_FOUND', 'Shared limit not found', 404);
+    const limit = { ...terms, id, created_at: old?.created_at ?? now() };
+    const accounts = new Map(data.accounts.map((a) => [a.id, a]));
+    for (const cardId of card_ids) {
+      const a = accounts.get(cardId);
+      assert(
+        a?.card && a.currency === data.currency && (!a.archived || a.card.limit_id === id),
+        'Choose a credit card in this workspace',
+      );
+      assert(
+        !a.card.limit_id || a.card.limit_id === id,
+        'Remove the card from its current shared limit first',
+      );
+    }
+    validateDataset({
+      ...data,
+      card_limits: [...data.card_limits.filter((l) => l.id !== id), limit],
+    });
+    const stored = storageId(userId, id);
+    await env.DB.batch([
+      insert(env.DB, userId, 'card_limits', limit, !!old),
+      env.DB.prepare(
+        'UPDATE credit_cards SET limit_id=NULL WHERE limit_id=? AND id IN (SELECT id FROM accounts WHERE user_id=?)',
+      ).bind(stored, userId),
+      env.DB.prepare(
+        `UPDATE credit_cards SET limit_id=? WHERE id IN (
+        SELECT a.id FROM json_each(?) j CROSS JOIN accounts a ON a.id=j.value WHERE a.user_id=?
+      )`,
+      ).bind(stored, JSON.stringify(card_ids.map((k) => storageId(userId, k))), userId),
+    ]);
+    return res.status(old ? 200 : 201).json(limit);
+  }
+  app.post(`${prefix}/card-limits`, saveCardLimit);
+  app.put(`${prefix}/card-limits/:id`, saveCardLimit);
+  app.delete(`${prefix}/card-limits/:id`, async (req, res) => {
+    z.object({}).strict().parse(req.body);
+    const userId = res.locals.user.id;
+    const result = await env.DB.prepare('DELETE FROM card_limits WHERE id=? AND user_id=?')
+      .bind(storageId(userId, parseId(req)), userId)
+      .run();
+    if (!result.meta.changes) return fail(res, 'NOT_FOUND', 'Shared limit not found', 404);
+    return res.json({ ok: true });
+  });
+
   const resources: [string, Table, ZodTypeAny][] = [
     ['accounts', 'accounts', accountInput],
     ['categories', 'categories', categoryInput],
@@ -326,6 +379,11 @@ export function createApp(env: Env) {
       if (table === 'accounts') {
         assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
         body.currency = data.currency;
+        // Older clients omit this field. Explicit null detaches a card.
+        const terms = body.card as Account['card'];
+        const previous = (old as Account).card;
+        if (terms && previous?.limit_id && terms.limit_id === undefined)
+          terms.limit_id = previous.limit_id;
       }
       const row = { ...body, id, created_at: old.created_at };
       if (table === 'accounts') validateAccount(row as Account, data, true);
@@ -865,6 +923,13 @@ export function createApp(env: Env) {
         res,
         'CONFLICT',
         'This shared loan changed or its account or connection is unavailable. Refresh and resolve pending requests before continuing.',
+        409,
+      );
+    if (/card limit .*conflict/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'Shared limits changed. Refresh and check the cards in this group.',
         409,
       );
     if (/constraint|UNIQUE|FOREIGN KEY|loan payment/i.test(message))

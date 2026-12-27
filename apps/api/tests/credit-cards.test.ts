@@ -1,3 +1,4 @@
+import { cardPortfolio, type CardLimit } from '@folio/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Miniflare } from 'miniflare';
 import type {
@@ -168,5 +169,136 @@ it('round trips mixed ledgers through CSV, portable JSON, merge and replace with
       .status,
   ).toBe(400);
   expect((await user.data<Dataset>('/snapshot')).transactions).toHaveLength(3);
+  expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
+});
+
+it('links existing cards atomically, preserves per-card bills and never counts the shared limit twice', async () => {
+  const { user, card, bank, charge, payment, refund, view } = await setup();
+  const second = await user.data<Account>('/accounts', 'POST', {
+    ...input,
+    name: 'Second',
+    opening_balance: 0,
+    card: { ...terms, statement_day: 20, credit_limit: 70000 },
+  });
+  const shared = { name: 'Travel', card_ids: [card.id, second.id], credit_limit: 50000 };
+  await user.data('/transactions', 'POST', charge);
+  await user.data('/transactions', 'POST', {
+    ...charge,
+    account_id: second.id,
+    date: '2025-01-22',
+    amount: 22000,
+  });
+  const before = await view();
+  const group = await user.data<CardLimit>('/card-limits', 'POST', shared);
+  const snapshot = () => user.data<Dataset>('/snapshot');
+  const portfolio = async () => cardPortfolio(await snapshot(), '2025-01-31');
+  const linked = await portfolio();
+  expect(linked.totalLimit).toBe(50000);
+  expect(linked.totalAvailable).toBe(0);
+  expect(linked.shared[0]).toMatchObject({ used: 53000, overLimit: 3000 });
+  for (const c of linked.cards)
+    expect(c.summary).toMatchObject({ available: 0, overLimit: 3000, utilization: 106 });
+  expect(linked.cards.find((c) => c.account.id === card.id)?.summary).toMatchObject({
+    outstanding: 31000,
+    billed: 31000,
+  });
+  expect(linked.cards.find((c) => c.account.id === second.id)?.summary).toMatchObject({
+    outstanding: 22000,
+    billed: 0,
+  });
+  expect((await view()).net_worth).toBe(before.net_worth);
+  await user.data('/transactions', 'POST', payment);
+  await user.data('/transactions', 'POST', {
+    ...refund,
+    account_id: second.id,
+    date: '2025-01-24',
+  });
+  expect(await portfolio()).toMatchObject({ totalAvailable: 11000, shared: [{ used: 39000 }] });
+  await user.data('/transactions', 'POST', { ...payment, amount: 30000 });
+  expect(await portfolio()).toMatchObject({ totalAvailable: 32000, shared: [{ used: 18000 }] });
+  const path = '/card-limits/' + group.id;
+  for (const bad of [
+    { card_ids: [card.id, bank.id] },
+    { card_ids: [card.id, card.id] },
+    { credit_limit: 0 },
+  ]) {
+    expect((await user.request(path, 'PUT', { ...shared, ...bad })).status).toBe(400);
+  }
+  expect((await portfolio()).shared[0].members).toHaveLength(2);
+  await user.data(path, 'PUT', { ...shared, credit_limit: 60000 });
+  expect((await portfolio()).totalAvailable).toBe(42000);
+  await user.data(path, 'PUT', { ...shared, card_ids: [second.id] });
+  expect((await portfolio()).totalLimit).toBe(100000);
+  const history = (await snapshot()).transactions;
+  await user.data(path, 'DELETE');
+  expect(await portfolio()).toMatchObject({
+    totalLimit: 120000,
+    totalAvailable: 102000,
+    shared: [],
+  });
+  expect((await snapshot()).transactions).toEqual(history);
+});
+
+it('counts a limit only while it has active cards and preserves links on older account edits', async () => {
+  const { user, card } = await setup();
+  const options = { name: 'Rewards', credit_limit: 80000, card_ids: [] };
+  const group = await user.data<CardLimit>('/card-limits', 'POST', options);
+  const portfolio = async () => cardPortfolio(await user.data<Dataset>('/snapshot'), '2025-01-31');
+  const individual = card.card!.credit_limit;
+  expect(await portfolio()).toMatchObject({ totalLimit: individual, shared: [{ active: false }] });
+  const extra = { ...input, name: 'Extra', opening_balance: 0 };
+  const member = await user.data<Account>('/accounts', 'POST', {
+    ...extra,
+    card: { ...terms, limit_id: group.id },
+  });
+  expect((await portfolio()).totalLimit).toBe(individual + group.credit_limit);
+  const path = '/accounts/' + member.id;
+  await user.data(path, 'PUT', { ...extra, archived: true });
+  expect(await portfolio()).toMatchObject({ totalLimit: individual, shared: [{ active: false }] });
+  await user.data(path, 'PUT', extra);
+  expect((await portfolio()).totalLimit).toBe(individual + group.credit_limit);
+  await user.data(path, 'PUT', { ...extra, card: { ...terms, limit_id: null } });
+  expect(await portfolio()).toMatchObject({
+    totalLimit: individual * 2,
+    shared: [{ members: [] }],
+  });
+});
+
+it('scopes group references and restores shared limits, including non-owner IDs and old backups', async () => {
+  const { user, card } = await setup(),
+    other = client(db);
+  await other.data('/auth/register', 'POST', memberCredentials);
+  const options = { name: 'Rewards', card_ids: [card.id], credit_limit: 80000 };
+  const group = await user.data<CardLimit>('/card-limits', 'POST', options);
+  const memberInput = { ...input, name: 'Rewards B', card: { ...terms, limit_id: group.id } };
+  await user.data('/accounts', 'POST', memberInput);
+  expect((await other.request('/accounts', 'POST', memberInput)).status).toBe(400);
+  expect((await other.request('/card-limits', 'POST', options)).status).toBe(400);
+  expect((await other.request('/card-limits/' + group.id, 'DELETE')).status).toBe(404);
+  expect((await user.request('/card-limits', 'POST', { ...options, name: 'Another' })).status).toBe(
+    400,
+  );
+  const backup = await user.data<Backup>('/export');
+  for (const mode of ['replace', 'merge']) {
+    await other.data('/import', 'POST', { mode, confirmation: mode.toUpperCase(), backup });
+    const restored = await other.data<Dataset>('/snapshot');
+    expect(restored.card_limits).toEqual([group]);
+    const portfolio = cardPortfolio(restored, '2025-01-31');
+    expect(portfolio.shared[0].members).toHaveLength(2);
+    expect(portfolio.totalLimit).toBe(80000);
+  }
+  await other.data('/card-limits/' + group.id, 'DELETE');
+  expect((await user.data<Dataset>('/snapshot')).card_limits).toHaveLength(1);
+  const { card_limits, ...legacy } = backup.data;
+  expect(card_limits).toHaveLength(1);
+  const restore = () =>
+    other.request('/import', 'POST', {
+      mode: 'replace',
+      confirmation: 'REPLACE',
+      backup: { ...backup, data: legacy },
+    });
+  expect((await restore()).status).toBe(400);
+  for (const a of legacy.accounts) if (a.card) delete a.card.limit_id;
+  expect((await restore()).status).toBe(200);
   expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
 });

@@ -7,6 +7,12 @@ import {
   Wallet,
   TrendingUp,
   Landmark,
+  CreditCard,
+  HandCoins,
+  CircleMinus,
+  CirclePlus,
+  ChevronDown,
+  type LucideIcon,
   Sprout,
   ChevronRight,
 } from 'lucide-react';
@@ -16,6 +22,7 @@ import { PageHeading, Money, Empty, Progress, SectionTitle } from '../components
 import { CashFlowChart, ExpenseChart, WealthChart, InvestmentChart } from '../components/charts';
 export function Dashboard() {
   const { view, data, month } = useWorkspace();
+  const { breakdown } = view;
   const cards = workspaceCards(data, view.as_of);
   const overdue = cards.reduce((sum, c) => sum + c.summary.overdue, 0);
   const upcoming = cards.flatMap((c) => c.summary.upcoming);
@@ -48,7 +55,21 @@ export function Dashboard() {
           <div className="net-worth-number">
             <Money value={view.net_worth} />
           </div>
-          <p>Your assets, less what you owe.</p>
+          <div className="worth-formula">
+            <div>
+              Total assets
+              <strong>
+                <Money value={breakdown.assets} />
+              </strong>
+            </div>
+            <span aria-label="minus">−</span>
+            <div>
+              Total debt
+              <strong>
+                <Money value={breakdown.debt} />
+              </strong>
+            </div>
+          </div>
           <div className="net-worth-bottom">
             <span>
               <span className="tiny-dot" />
@@ -115,76 +136,115 @@ export function Dashboard() {
           </div>
         </div>
       </div>
-      {(view.card_outstanding > 0 || cards.some((c) => !c.account.archived)) && (
-        <div className="personal-loan-overview panel">
-          <p>
-            Credit card debt{' '}
+      <section className="worth-breakdown panel" aria-label="Net worth breakdown">
+        <div className="worth-column">
+          <h2>
+            <CirclePlus size={18} />
+            What I own
             <strong>
-              <Money value={view.card_outstanding} />
+              <Money value={breakdown.assets} />
             </strong>
-            <small>Included in net worth as of {displayDate(view.as_of)}</small>
-          </p>
-          {overdue > 0 && (
-            <p>
-              Overdue
-              <strong className="negative">
-                <Money value={overdue} />
-              </strong>
-            </p>
-          )}
-          {nextDue && (
-            <p>
-              Due {displayDate(nextDue)}
+          </h2>
+          <details>
+            <summary>
+              <Wallet size={16} />
+              My money
               <strong>
-                <Money
-                  value={upcoming.reduce(
-                    (sum, item) => (item.date === nextDue ? sum + item.amount : sum),
-                    0,
-                  )}
-                />
+                <Money value={breakdown.money} />
               </strong>
-            </p>
+              <ChevronDown size={15} />
+            </summary>
+            <BalanceRow to="/accounts" label="Bank accounts" value={breakdown.bank} />
+            <BalanceRow to="/accounts" label="Savings" value={breakdown.savings} />
+            <BalanceRow to="/accounts" label="Cash" value={breakdown.cash} />
+          </details>
+          <BalanceRow
+            icon={TrendingUp}
+            to="/investments"
+            label="Investments"
+            value={view.investment_value}
+          />
+          {breakdown.investment_cash > 0 && (
+            <BalanceRow
+              icon={Landmark}
+              to="/accounts"
+              label="Investment account cash"
+              value={breakdown.investment_cash}
+            />
           )}
-          <Link className="text-link" to="/cards">
-            View cards & bills <ArrowRight size={15} />
-          </Link>
+          <BalanceRow
+            icon={HandCoins}
+            to="/personal-loans"
+            label="Owed to me"
+            value={view.personal_lent}
+          />
+          {breakdown.card_credit > 0 && (
+            <BalanceRow
+              icon={CreditCard}
+              to="/cards"
+              label="Card credit balances"
+              value={breakdown.card_credit}
+            />
+          )}
         </div>
-      )}
-      {(view.personal_lent > 0 || view.personal_borrowed > 0) && (
-        <div className="personal-loan-overview panel">
-          <p>
-            Owed to you{' '}
+        <div className="worth-column">
+          <h2>
+            <CircleMinus size={18} />
+            What I owe
             <strong>
-              <Money value={view.personal_lent} />
+              <Money value={breakdown.debt} />
             </strong>
-            <small>Separate from spendable cash</small>
-          </p>
-          <p>
-            You owe{' '}
-            <strong>
-              <Money value={view.personal_borrowed} />
-            </strong>
-          </p>
-          <Link className="text-link" to="/personal-loans">
-            View lent & borrowed <ArrowRight size={15} />
-          </Link>
+          </h2>
+          <details>
+            <summary>
+              <Landmark size={16} />
+              Total loans
+              <strong>
+                <Money value={breakdown.total_loans} />
+              </strong>
+              <ChevronDown size={15} />
+            </summary>
+            <BalanceRow to="/loans" label="Bank & lender loans" value={view.loan_outstanding} />
+            <BalanceRow
+              to="/personal-loans"
+              label="Personal borrowing"
+              value={view.personal_borrowed}
+            />
+          </details>
+          <BalanceRow
+            icon={CreditCard}
+            to="/cards"
+            label="Credit card debt"
+            value={view.card_outstanding}
+          />
+          {(overdue > 0 || nextDue) && (
+            <div className="worth-dates">
+              {overdue > 0 && (
+                <span className="negative">
+                  <Money value={overdue} /> overdue
+                </span>
+              )}
+              {nextDue && (
+                <span>
+                  <Money
+                    value={upcoming.reduce(
+                      (sum, item) => (item.date === nextDue ? sum + item.amount : sum),
+                      0,
+                    )}
+                  />{' '}
+                  due {displayDate(nextDue)}
+                </span>
+              )}
+            </div>
+          )}
+          <BalanceRow
+            icon={CircleMinus}
+            to="/accounts"
+            label="Negative account balances"
+            value={breakdown.negative_accounts}
+          />
         </div>
-      )}
-      <div className="insight-strip">
-        <span>
-          <Landmark size={17} />A little perspective
-        </span>
-        <p>
-          Bank & lender outstanding{' '}
-          <strong>
-            <Money value={view.loan_outstanding} />
-          </strong>
-        </p>
-        <Link to="/loans">
-          See your repayment journey
-          <ArrowRight size={15} />
-        </Link>
-      </div>
+      </section>
       <div className="dashboard-charts">
         <section className="panel">
           <SectionTitle
@@ -327,5 +387,28 @@ export function Dashboard() {
       </div>
       <p className="data-note">Valuations are manual snapshots.</p>
     </>
+  );
+}
+
+function BalanceRow({
+  label,
+  value,
+  to,
+  icon: Icon,
+}: {
+  label: string;
+  value: number;
+  to: string;
+  icon?: LucideIcon;
+}) {
+  return (
+    <Link to={to}>
+      {Icon && <Icon size={16} />}
+      {label}
+      <strong>
+        <Money value={value} />
+      </strong>
+      <ChevronRight size={15} />
+    </Link>
   );
 }

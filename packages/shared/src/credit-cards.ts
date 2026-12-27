@@ -16,6 +16,16 @@ function cycleDate(date: string, day: number, offset = 0) {
   return first.slice(0, 8) + String(Math.min(day, last)).padStart(2, '0');
 }
 
+function usage(limit: number, used: number) {
+  return {
+    limit,
+    used,
+    available: Math.max(0, limit - used),
+    utilization: (used / limit) * 100,
+    overLimit: Math.max(0, used - limit),
+  };
+}
+
 type Posting = Pick<Transaction, 'account_id' | 'to_account_id' | 'type' | 'amount' | 'date'>;
 export function cardSummary(
   account: Pick<Account, 'id' | 'card' | 'opening_balance'>,
@@ -80,9 +90,7 @@ export function cardSummary(
   return {
     outstanding,
     credit: Math.max(0, -balance),
-    available: Math.max(0, card.credit_limit - outstanding),
-    utilization: (outstanding / card.credit_limit) * 100,
-    overLimit: Math.max(0, outstanding - card.credit_limit),
+    ...usage(card.credit_limit, outstanding),
     billed,
     unbilled: outstanding - billed,
     overdue,
@@ -93,14 +101,47 @@ export function cardSummary(
   };
 }
 
-export function workspaceCards(data: Pick<Dataset, 'accounts' | 'transactions'>, asOf: string) {
+type CardData = Pick<Dataset, 'accounts' | 'transactions' | 'card_limits'>;
+export function cardPortfolio(data: CardData, asOf: string) {
   const cards = data.accounts.filter((a) => a.card);
   const activity = new Map(cards.map((a) => [a.id, [] as Transaction[]]));
   for (const t of data.transactions) {
     activity.get(t.to_account_id ?? t.account_id)?.push(t);
   }
-  return cards.map((account) => ({
-    account,
-    summary: cardSummary(account, activity.get(account.id)!, asOf),
+  const groups = new Map(
+    data.card_limits.map((limit) => [limit.id, { limit, members: [] as Account[], used: 0 }]),
+  );
+  const entries = cards.map((account) => {
+    const summary = cardSummary(account, activity.get(account.id)!, asOf);
+    const group = account.card?.limit_id ? groups.get(account.card.limit_id) : undefined;
+    if (group) {
+      group.members.push(account);
+      // A positive credit stays on its own card. It cannot pay another card's bill.
+      group.used += summary.outstanding;
+    }
+    return { account, summary, group };
+  });
+  const shared = [...groups.values()].map(({ limit, members, used }) => ({
+    ...limit,
+    members,
+    active: members.some((a) => !a.archived),
+    ...usage(limit.credit_limit, used),
   }));
+  const lines = [
+    ...shared.filter((group) => group.active),
+    ...entries.filter((e) => !e.group && !e.account.archived).map((e) => e.summary),
+  ];
+  return {
+    shared,
+    totalLimit: lines.reduce((sum, line) => sum + line.limit, 0),
+    totalAvailable: lines.reduce((sum, line) => sum + line.available, 0),
+    cards: entries.map(({ account, summary, group }) => ({
+      account,
+      sharedLimit: group?.limit,
+      summary: group ? { ...summary, ...usage(group.limit.credit_limit, group.used) } : summary,
+    })),
+  };
+}
+export function workspaceCards(data: CardData, asOf: string) {
+  return cardPortfolio(data, asOf).cards;
 }

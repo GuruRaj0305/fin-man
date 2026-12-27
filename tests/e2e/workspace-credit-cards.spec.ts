@@ -71,7 +71,7 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
   await expect(page.getByText('Card payment', { exact: true })).toBeVisible();
   await page.goto('/');
   await expect(page.locator('.net-worth-number')).toHaveText('₹699.50');
-  await expect(page.locator('.personal-loan-overview')).toContainText('₹200.50');
+  await expect(page.getByRole('link', { name: /Credit card debt/ })).toContainText('₹200.50');
   await page.goto('/reports');
   await expect(page.locator('.metric').filter({ hasText: 'Total expenses' })).toContainText(
     '₹300.50',

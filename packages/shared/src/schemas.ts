@@ -95,9 +95,19 @@ export type PrivateLoanRecord = z.infer<typeof privateLoanSchema>;
 export type PrivateRepaymentRecord = z.infer<typeof privateRepaymentSchema>;
 export type PrivateCorrectionRecord = z.infer<typeof privateCorrectionSchema>;
 const cardDay = z.number().int().min(1).max(31);
+const limitTerms = z.object({ name: text, credit_limit: positiveMinor }).strict();
+export const cardLimitInput = limitTerms.extend({
+  card_ids: z
+    .array(idSchema)
+    .max(2000)
+    .refine((ids) => new Set(ids).size === ids.length, 'Choose each card once'),
+});
+export const cardLimitSchema = limitTerms.extend(base);
+export type CardLimit = z.infer<typeof cardLimitSchema>;
 export const cardTerms = z
   .object({
     credit_limit: positiveMinor,
+    limit_id: idSchema.nullable().optional(),
     statement_day: cardDay,
     due_day: cardDay,
     opening_date: dateSchema,
@@ -311,6 +321,7 @@ export type TagSuggestions = { data: TagSuggestion[] };
 export const datasetSchema = z
   .object({
     currency: currencySchema.default('INR'),
+    card_limits: z.array(cardLimitSchema).max(2000).default([]),
     accounts: z.array(accountSchema).max(2000),
     categories: z.array(categorySchema).max(2000),
     transactions: z.array(transactionSchema).max(50000),

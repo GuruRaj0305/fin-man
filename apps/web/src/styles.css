@@ -675,28 +675,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.personal-loan-overview {
-  display: flex;
-  align-items: center;
-  gap: 32px;
-  flex-wrap: wrap;
-  padding: 20px 24px;
-  margin-bottom: 22px;
-}
-.personal-loan-overview p {
-  margin: 0;
-}
-.personal-loan-overview strong {
-  display: block;
-  font-size: 22px;
-}
-.personal-loan-overview small {
-  display: block;
-  color: var(--muted);
-}
-.personal-loan-overview a {
-  margin-left: auto;
-}
 .badge.loan_borrowed,
 .badge.loan_repayment_in {
   background: var(--hover);
@@ -714,12 +692,6 @@
   .personal-loan-meta {
     grid-template-columns: 1fr;
     gap: 14px;
-  }
-  .personal-loan-overview {
-    gap: 18px;
-  }
-  .personal-loan-overview a {
-    margin-left: 0;
   }
 }
 
@@ -1840,6 +1812,7 @@ button.danger:focus-visible {
   color: #e3eadc;
 }
 .net-worth-number {
+  overflow-wrap: anywhere;
   font-size: 38px;
   font-weight: 450;
   letter-spacing: -1.5px;
@@ -1849,12 +1822,131 @@ button.danger:focus-visible {
   z-index: 1;
   font-variant-numeric: tabular-nums;
 }
-.net-worth-card > p {
-  font-size: 10px;
-  color: #b4c9b8;
-  margin-top: 8px;
+.worth-formula {
   position: relative;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 27px);
+  margin: 14px 0 18px;
+  color: #c2d3c1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.worth-formula > span {
+  font-size: 19px;
+}
+.worth-formula strong {
+  display: block;
+  color: white;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.worth-breakdown.panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.worth-column {
+  padding: 5px 24px;
+  min-width: 0;
+}
+.worth-column + .worth-column {
+  border-left: 1px solid var(--line);
+}
+.worth-column h2,
+.worth-column a,
+.worth-column summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  font-size: 12px;
+}
+.worth-column h2 {
+  font-size: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 25px 12px 0;
+  margin-bottom: 4px;
+}
+.worth-column strong {
+  font-weight: 550;
+  margin-left: auto;
+  text-align: right;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.worth-column h2 strong {
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.worth-column svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.worth-column h2 svg {
+  color: var(--green);
+}
+.worth-column + .worth-column h2 svg {
+  color: var(--red);
+}
+.worth-column a,
+.worth-column summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-inline: -8px;
+}
+.worth-column summary::-webkit-details-marker {
+  display: none;
+}
+.worth-column details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.worth-column a:hover,
+.worth-column summary:hover,
+.worth-column details[open] summary {
+  background: var(--hover);
+}
+.worth-column details a {
+  padding-left: 34px;
+  color: var(--muted);
+  min-height: 36px;
+}
+.worth-column details a strong {
+  font-size: 12px;
+}
+.worth-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: -4px 25px 6px 26px;
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-width: 850px) {
+  .worth-breakdown.panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .worth-column {
+    padding: 4px 18px;
+  }
+  .worth-column + .worth-column {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  .worth-column h2 strong {
+    font-size: 18px;
+  }
+  .worth-column a,
+  .worth-column summary {
+    min-height: 44px;
+  }
 }
 .net-worth-bottom {
   display: flex;
@@ -1953,45 +2045,6 @@ button.danger:focus-visible {
   font-size: 9px;
   display: block;
   margin-top: 5px;
-}
-.insight-strip {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 13px 19px;
-  margin-bottom: 24px;
-  background: #f0f3e9;
-  font-size: 10px;
-}
-.dark .insight-strip {
-  background: var(--hover);
-}
-.insight-strip > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #778967;
-  font-size: 10px;
-  padding-right: 18px;
-  border-right: 1px solid #dce3cf;
-}
-.insight-strip > p {
-  color: var(--muted);
-}
-.insight-strip strong {
-  font-weight: 550;
-  color: var(--text);
-  margin-left: 6px;
-}
-.insight-strip > a {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--green);
-  font-size: 9px;
 }
 .dashboard-charts {
   display: grid;
@@ -3216,17 +3269,6 @@ dialog::backdrop {
   .activity-description > small {
     max-width: 155px;
   }
-  .insight-strip {
-    gap: 12px;
-    padding: 12px 15px;
-  }
-  .insight-strip > a {
-    font-size: 8px;
-  }
-  .insight-strip > span {
-    font-size: 9px;
-    padding-right: 12px;
-  }
   .metric > strong {
     font-size: 22px;
   }
@@ -3307,13 +3349,6 @@ dialog::backdrop {
   .activity-description > strong,
   .activity-amount strong {
     font-size: 12px;
-  }
-  .insight-strip {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .insight-strip > a {
-    margin-left: auto;
   }
   .two-col {
     grid-template-columns: 1fr;
@@ -3431,9 +3466,6 @@ dialog::backdrop {
     font-size: 10px;
     letter-spacing: 1px;
   }
-  .net-worth-card > p {
-    font-size: 11px;
-  }
   .net-worth-bottom {
     font-size: 10px;
     padding: 17px 0;
@@ -3452,20 +3484,6 @@ dialog::backdrop {
   }
   .stat-label {
     font-size: 11px;
-  }
-  .insight-strip {
-    padding: 13px 15px;
-  }
-  .insight-strip > span {
-    width: 100%;
-    border-right: 0;
-    font-size: 10px;
-  }
-  .insight-strip > p {
-    font-size: 9px;
-  }
-  .insight-strip > a {
-    font-size: 8px;
   }
   .dashboard-charts,
   .dashboard-lower,
@@ -3765,12 +3783,6 @@ dialog::backdrop {
   .stat-label {
     font-size: 10px;
   }
-  .insight-strip > a {
-    margin-left: 0;
-  }
-  .insight-strip > p {
-    margin-right: auto;
-  }
   .category-settings {
     grid-template-columns: 1fr;
     gap: 28px;
@@ -4005,6 +4017,15 @@ dialog::backdrop {
   .transaction-types > button {
     padding-inline: 3px;
   }
+  .credit-totals .metric {
+    padding: 12px 14px;
+  }
+  .credit-totals .metric > strong {
+    margin-top: 5px;
+  }
+  .shared-limits .section-title {
+    margin-bottom: 12px;
+  }
   .credit-balance {
     padding: 18px;
   }
@@ -4106,5 +4127,95 @@ dialog::backdrop {
   }
   .credit-transactions td:last-child {
     grid-column: span 2;
+  }
+}
+
+.shared-limit-badge,
+.shared-members {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shared-limit-badge {
+  font-weight: 550;
+  margin-right: auto;
+}
+.shared-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.65fr) auto;
+  gap: 24px;
+  align-items: center;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.shared-line:last-child {
+  padding-bottom: 0;
+}
+.shared-line h3 {
+  font-size: 15px;
+}
+.shared-line strong,
+.limit-options small {
+  display: block;
+}
+.shared-line strong {
+  font-size: 18px;
+}
+.shared-usage,
+.shared-members {
+  font-size: 12px;
+}
+.shared-members,
+.limit-options small {
+  color: var(--muted);
+}
+.shared-members,
+.shared-usage .progress {
+  margin-top: 7px;
+}
+.shared-members a {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--green);
+  background: var(--hover);
+}
+.shared-members a:hover {
+  text-decoration: underline;
+}
+.limit-options {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.limit-options legend {
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+.limit-options label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.limit-options input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #356354;
+}
+@media (max-width: 920px) {
+  .shared-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .shared-line > :first-child,
+  .shared-usage {
+    grid-column: 1/-1;
   }
 }
