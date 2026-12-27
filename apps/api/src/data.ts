@@ -4,6 +4,12 @@ import {
   type Account,
   type Transaction,
   monthlyInterest,
+  MAX_MONEY,
+  calculateEmi,
+  estimateLoanRate,
+  loanTrackingStart,
+  openingPrincipal,
+  nextLoanDue,
   amortization,
   investmentSummary,
   xirr,
@@ -68,6 +74,7 @@ export function decode(table: Table, row: Row, userId: number): Row {
       if (typeof row[key] === 'string') row[key] = row[key].slice(`${userId}:`.length);
   if (table === 'accounts' || table === 'categories') row.archived = !!row.archived;
   if (table === 'accounts') {
+    row.rate_estimated = !!row.rate_estimated;
     if (row.credit_limit != null) {
       row.type = 'credit_card';
       row.card = {
@@ -293,6 +300,27 @@ export function findAccount(data: Dataset, id: string): Account {
   assert(a, 'Account not found');
   return a;
 }
+// Derive terms only when saving user input. Loading or importing a backup
+// must never recalculate an existing agreement.
+export function prepareLoan(a: Account, today: string) {
+  if (a.type !== 'loan') return;
+  assert(!a.balance_date || a.balance_date <= today, 'Balance date cannot be in the future');
+  if (a.rate_estimated) {
+    assert(
+      a.principal && a.tenure_months && a.emi,
+      'Enter the original tenure and EMI to estimate a rate',
+    );
+    a.rate_bps = estimateLoanRate(a.principal, a.tenure_months, a.emi);
+    assert(
+      a.rate_bps !== null,
+      'These amounts do not give a rate between 0% and 100%. Leave the rate unknown to track actual payments.',
+    );
+  }
+  if (a.principal && a.tenure_months && a.rate_bps !== null && !a.emi)
+    a.emi = calculateEmi(a.principal, a.rate_bps, a.tenure_months);
+  assert(!a.emi || a.emi <= MAX_MONEY, 'The calculated EMI exceeds the supported amount');
+}
+
 export function validateAccount(a: Account, data: Dataset, updating = false) {
   try {
     const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: a.currency });
@@ -319,23 +347,63 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
     );
   }
   if (a.type === 'loan') {
+    assert(a.principal && a.start_date, 'Enter the loan amount and start date');
+    assert(a.financed_fee < a.principal, 'The amount received must be positive');
     assert(
-      a.principal !== null &&
-        a.principal > 0 &&
-        a.rate_bps !== null &&
-        a.tenure_months !== null &&
-        a.emi !== null &&
-        a.start_date !== null,
-      'Complete all loan terms',
+      a.opening_paid <= a.principal && (!a.opening_paid || a.balance_date),
+      'Check the opening principal and balance date',
     );
+    assert(
+      !a.balance_date || a.balance_date >= a.start_date,
+      'Balance date cannot precede the loan',
+    );
+    assert(
+      !a.first_due_date || a.first_due_date >= loanTrackingStart(a),
+      'The first unpaid EMI must be on or after tracking starts',
+    );
+    if (a.rate_estimated)
+      assert(
+        a.rate_bps !== null &&
+          a.emi &&
+          a.tenure_months &&
+          estimateLoanRate(a.principal, a.tenure_months, a.emi) === a.rate_bps,
+        'Invalid estimated loan rate',
+      );
     assert(a.opening_balance === 0, 'Loan opening balance must be zero; use principal');
-    assert(a.emi > monthlyInterest(a.principal, a.rate_bps), 'EMI must exceed monthly interest');
-    amortization(a.principal, a.rate_bps, a.tenure_months, a.emi, a.start_date);
+    if (a.emi && a.rate_bps !== null && openingPrincipal(a) > 0) {
+      assert(
+        a.emi > monthlyInterest(openingPrincipal(a), a.rate_bps),
+        'EMI must exceed monthly interest',
+      );
+      try {
+        amortization(
+          openingPrincipal(a),
+          a.rate_bps,
+          a.tenure_months,
+          a.emi,
+          loanTrackingStart(a),
+          [],
+          a.first_due_date,
+        );
+      } catch {
+        throw new DomainError('This EMI cannot repay the loan within 100 years');
+      }
+    }
   } else
     assert(
-      [a.principal, a.rate_bps, a.tenure_months, a.emi, a.start_date, a.lender].every(
-        (v) => v === null,
-      ),
+      !a.financed_fee &&
+        !a.opening_paid &&
+        !a.rate_estimated &&
+        [
+          a.principal,
+          a.rate_bps,
+          a.tenure_months,
+          a.emi,
+          a.start_date,
+          a.lender,
+          a.balance_date,
+          a.first_due_date,
+        ].every((v) => v === null),
       'Loan terms only belong to loan accounts',
     );
   if (updating) {
@@ -352,14 +420,21 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
         old?.currency === a.currency && old?.type === a.type,
         'Type and currency cannot change after this account is used',
       );
-    if (data.loan_payments.some((p) => p.loan_id === a.id))
+    const payments = data.loan_payments.filter((p) => p.loan_id === a.id);
+    if (payments.length) {
       assert(
         old &&
-          (['principal', 'rate_bps', 'tenure_months', 'emi', 'start_date'] as const).every(
-            (k) => old[k] === a[k],
-          ),
-        'Loan terms cannot change after a payment; remove payments first',
+          (
+            ['principal', 'financed_fee', 'opening_paid', 'balance_date', 'start_date'] as const
+          ).every((k) => old[k] === a[k]),
+        'Remove recorded payments before changing the original loan or opening balance',
       );
+      if (payments.some((p) => p.kind === 'emi' && p.allocation === 'auto'))
+        assert(
+          old.rate_bps === a.rate_bps && old.rate_estimated === a.rate_estimated,
+          'Remove automatically split EMIs before changing the rate',
+        );
+    }
   }
 }
 export function validateTransaction(t: Transaction, data: Dataset, importing = false) {
@@ -518,7 +593,7 @@ export function validateDataset(d: Dataset) {
   d.transactions.forEach((t) => validateTransaction(t, d, true));
   const usedTransactions = new Set<string>();
   for (const loan of d.accounts.filter((a) => a.type === 'loan')) {
-    let remaining = loan.principal!;
+    let remaining = openingPrincipal(loan);
     for (const p of d.loan_payments
       .filter((p) => p.loan_id === loan.id)
       .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at))) {
@@ -536,16 +611,21 @@ export function validateDataset(d: Dataset) {
       );
       usedTransactions.add(p.transaction_id);
       assert(
-        p.date >= loan.start_date! &&
+        p.date >= loanTrackingStart(loan) &&
+          remaining > 0 &&
           p.principal <= remaining &&
           p.principal + p.interest === p.amount,
         'Invalid loan payment allocation',
       );
-      assert(
-        p.interest === (p.kind === 'prepayment' ? 0 : monthlyInterest(remaining, loan.rate_bps!)),
-        'Invalid loan interest allocation',
-      );
-      assert(p.principal > 0, 'Payment must reduce principal');
+      if (p.kind === 'prepayment')
+        assert(p.interest === 0 && p.allocation === 'auto', 'Prepayments must be principal only');
+      else if (p.allocation === 'auto')
+        assert(
+          loan.rate_bps !== null &&
+            p.principal > 0 &&
+            p.interest === monthlyInterest(remaining, loan.rate_bps),
+          'Invalid loan interest allocation',
+        );
       remaining -= p.principal;
     }
   }
@@ -613,22 +693,29 @@ export function loanDetails(data: Dataset, id: string, asOf = '9999-12-31') {
   const payments = data.loan_payments
     .filter((p) => p.loan_id === id && p.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
+  const start = loanTrackingStart(loan);
   const schedule = amortization(
-    loan.principal!,
-    loan.rate_bps!,
-    loan.tenure_months!,
-    loan.emi!,
-    loan.start_date!,
+    openingPrincipal(loan),
+    loan.rate_bps,
+    loan.tenure_months,
+    loan.emi,
+    start,
     payments,
+    loan.first_due_date,
   );
-  const outstanding = loan.principal! - payments.reduce((s, p) => s + p.principal, 0);
+  const outstanding = openingPrincipal(loan) - payments.reduce((s, p) => s + p.principal, 0);
+  const forecast = schedule.filter((s) => !s.actual);
   return {
     loan,
     payments,
     schedule,
     outstanding,
     interest_paid: payments.reduce((s, p) => s + p.interest, 0),
-    remaining_months: schedule.filter((s) => !s.actual).length,
+    remaining_months: outstanding ? forecast.length || null : 0,
+    next_due:
+      outstanding && (loan.first_due_date || loan.emi)
+        ? (forecast[0]?.date ?? nextLoanDue(start, loan.first_due_date, payments, loan.emi).date)
+        : null,
     progress: ((loan.principal! - outstanding) / loan.principal!) * 100,
   };
 }
@@ -683,17 +770,12 @@ export function overview(data: Dataset, month: string, today: string) {
   const accounts = data.accounts.map((a) => ({ ...a, balance: accountBalance(a, tx) }));
   const loans = data.accounts
     .filter((a) => a.type === 'loan')
-    .map((a) =>
-      loanDetails(
-        { ...data, loan_payments: data.loan_payments.filter((p) => p.date <= asOf) },
-        a.id,
-      ),
-    );
+    .map((a) => loanDetails(data, a.id, asOf));
   const holdings = data.holdings.map((h) => holdingDetails(data, h.id, asOf));
   const totalInvested = holdings.reduce((s, h) => s + h.invested, 0),
     investmentValue = holdings.reduce((s, h) => s + h.current, 0);
   const loanOutstanding = loans
-    .filter((l) => l.loan.currency === currency && l.loan.start_date! <= asOf)
+    .filter((l) => l.loan.currency === currency && loanTrackingStart(l.loan) <= asOf)
     .reduce((s, l) => s + l.outstanding, 0);
   const personal = personalLoanTotals(baseTx, asOf, data.private_loans);
   // Split by account before adding balances so an overdrawn account or
@@ -747,11 +829,11 @@ export function overview(data: Dataset, month: string, today: string) {
       (a) => a.currency === currency && a.type !== 'loan' && starts.get(a.id)! <= cutoff,
     );
     const debt = data.accounts
-      .filter((a) => a.currency === currency && a.type === 'loan' && a.start_date! <= cutoff)
+      .filter((a) => a.currency === currency && a.type === 'loan' && loanTrackingStart(a) <= cutoff)
       .reduce(
         (s, a) =>
           s +
-          a.principal! -
+          openingPrincipal(a) -
           data.loan_payments
             .filter((p) => p.loan_id === a.id && p.date <= cutoff)
             .reduce((p, e) => p + e.principal, 0),

@@ -32,6 +32,18 @@ it('preserves the legacy owner, financial records and sessions while enabling em
       '0008_credit_cards.sql',
       '0009_shared_card_limits.sql',
     ]);
+    await db.batch([
+      db.prepare(
+        "INSERT INTO accounts(id,name,type,opening_balance,principal,rate_bps,tenure_months,emi,start_date,created_at) VALUES('old_loan','Existing EMI','loan',0,10000,1200,10,1100,'2025-01-01','2025-01-01T00:00:00Z')",
+      ),
+      db.prepare(
+        "INSERT INTO transactions(id,date,type,amount,account_id,category_id,created_at) VALUES('old_emi','2025-02-01','expense',1100,'old_bank','cat_food','2025-02-01T00:00:00Z')",
+      ),
+      db.prepare(
+        "INSERT INTO loan_payments(id,loan_id,transaction_id,date,kind,amount,principal,interest,created_at) VALUES('old_payment','old_loan','old_emi','2025-02-01','emi',1100,1000,100,'2025-02-01T00:00:00Z')",
+      ),
+    ]);
+    await applyMigrations(db, ['0010_flexible_loans.sql']);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({
       authenticated: true,
@@ -41,12 +53,17 @@ it('preserves the legacy owner, financial records and sessions while enabling em
     });
     const data = await owner.data<Dataset>('/snapshot');
     expect(data.currency).toBe('INR');
-    expect(data.accounts[0]).toMatchObject({
+    expect(data.accounts.find((a) => a.id === 'old_bank')).toMatchObject({
       id: 'old_bank',
       name: 'Preserved bank',
       opening_balance: 12345,
     });
-    expect(data.transactions[0]).toMatchObject({
+    expect(await owner.data('/loans/old_loan')).toMatchObject({
+      loan: { rate_bps: 1200, financed_fee: 0, opening_paid: 0, rate_estimated: false },
+      payments: [{ allocation: 'auto', principal: 1000, interest: 100 }],
+      outstanding: 9000,
+    });
+    expect(data.transactions.find((t) => t.id === 'old_tx')).toMatchObject({
       id: 'old_tx',
       account_id: 'old_bank',
       amount: 100,
@@ -86,7 +103,7 @@ it('preserves the legacy owner, financial records and sessions while enabling em
     const member = client(db);
     await member.data('/auth/register', 'POST', memberCredentials);
     expect((await member.data<Dataset>('/snapshot')).accounts).toEqual([]);
-    expect((await owner.data<Dataset>('/snapshot')).accounts).toHaveLength(1);
+    expect((await owner.data<Dataset>('/snapshot')).accounts).toHaveLength(2);
     expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
     expect(
       await db.prepare('SELECT password_hash FROM users WHERE id=1').first('password_hash'),

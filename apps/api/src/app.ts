@@ -21,6 +21,7 @@ import {
   idSchema,
   dateSchema,
   monthlyInterest,
+  loanTrackingStart,
   netExpense,
   accountBalance,
   transactionBalanceHistory,
@@ -52,6 +53,7 @@ import {
   assert,
   DomainError,
   validateAccount,
+  prepareLoan,
   validateTransaction,
   validateExpenseDate,
   validateDataset,
@@ -341,6 +343,7 @@ export function createApp(env: Env) {
       if (table === 'accounts') {
         assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
         row.currency = data.currency;
+        prepareLoan(row as Account, res.locals.today);
         validateAccount(row as Account, data);
       }
       if (table === 'transactions') {
@@ -384,9 +387,21 @@ export function createApp(env: Env) {
         const previous = (old as Account).card;
         if (terms && previous?.limit_id && terms.limit_id === undefined)
           terms.limit_id = previous.limit_id;
+        if (body.type === 'loan' && (old as Account).type === 'loan')
+          for (const key of [
+            'financed_fee',
+            'opening_paid',
+            'balance_date',
+            'first_due_date',
+            'rate_estimated',
+          ] as const)
+            if (input[key] === undefined) body[key] = (old as Account)[key];
       }
       const row = { ...body, id, created_at: old.created_at };
-      if (table === 'accounts') validateAccount(row as Account, data, true);
+      if (table === 'accounts') {
+        prepareLoan(row as Account, res.locals.today);
+        validateAccount(row as Account, data, true);
+      }
       if (table === 'transactions') {
         validateExpenseDate(row as Transaction, res.locals.today);
         validateTransaction(row as Transaction, data);
@@ -471,6 +486,7 @@ export function createApp(env: Env) {
       data = await loadData(env.DB, res.locals.user.id);
     assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
     row.currency = data.currency;
+    prepareLoan(row as Account, res.locals.today);
     validateAccount(row as Account, data);
     await insert(env.DB, res.locals.user.id, 'accounts', row).run();
     return res.status(201).json(row);
@@ -502,16 +518,22 @@ export function createApp(env: Env) {
       'Choose an active payment account in the same currency',
     );
     assert(
-      b.date >= detail.loan.start_date! &&
-        b.date >= (detail.payments.at(-1)?.date ?? detail.loan.start_date!),
+      b.date >= (detail.payments.at(-1)?.date ?? loanTrackingStart(detail.loan)),
       'Record loan payments in date order',
     );
     assert(detail.outstanding > 0, 'This loan is paid off');
+    const manual = b.interest !== undefined;
+    assert(!manual || b.kind === 'emi', 'Prepayments must be principal only');
+    const rate = detail.loan.rate_bps;
+    assert(
+      b.kind === 'prepayment' || manual || rate !== null,
+      'Enter the interest portion or choose principal only when the rate is unknown',
+    );
     const interest =
-      b.kind === 'prepayment' ? 0 : monthlyInterest(detail.outstanding, detail.loan.rate_bps!);
+      b.kind === 'prepayment' ? 0 : (b.interest ?? monthlyInterest(detail.outstanding, rate!));
     const principal = b.amount - interest;
     assert(
-      principal > 0 && principal <= detail.outstanding,
+      (manual ? principal >= 0 : principal > 0) && principal <= detail.outstanding,
       'Payment must cover interest and cannot exceed the outstanding amount',
     );
     const cat =
@@ -534,6 +556,7 @@ export function createApp(env: Env) {
       transaction_id: tx.id,
       date: b.date,
       kind: b.kind,
+      allocation: manual ? 'manual' : 'auto',
       amount: b.amount,
       principal,
       interest,
@@ -760,6 +783,11 @@ export function createApp(env: Env) {
     }));
     data = { ...data, currency, accounts: data.accounts.map((a) => ({ ...a, currency })) };
     validateCardDates(data.accounts, data.transactions, res.locals.today);
+    for (const a of data.accounts)
+      assert(
+        !a.balance_date || a.balance_date <= res.locals.today,
+        'Balance date cannot be in the future',
+      );
     validateDataset({
       ...data,
       transactions: [...data.transactions, ...managed, ...privateLoanTransactions(data)],

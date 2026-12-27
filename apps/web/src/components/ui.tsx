@@ -159,6 +159,7 @@ export function AmountField({
   value,
   required = true,
   min = '0.01',
+  readOnly,
   onChange,
 }: {
   label?: string;
@@ -166,6 +167,7 @@ export function AmountField({
   value?: number;
   required?: boolean;
   min?: string;
+  readOnly?: boolean;
   onChange?: ChangeEventHandler<HTMLInputElement>;
 }) {
   const currency = useCurrency();
@@ -177,6 +179,7 @@ export function AmountField({
           aria-label={label}
           name={name}
           type="number"
+          readOnly={readOnly}
           inputMode="decimal"
           step="0.01"
           min={min}

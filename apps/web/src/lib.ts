@@ -91,7 +91,8 @@ export type LoanView = {
   schedule: ScheduleRow[];
   outstanding: number;
   interest_paid: number;
-  remaining_months: number;
+  remaining_months: number | null;
+  next_due: string | null;
   progress: number;
 };
 export type HoldingView = {

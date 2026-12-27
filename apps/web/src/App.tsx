@@ -165,12 +165,18 @@ export function App() {
     </>
   );
 }
-function Brand() {
+function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <Link to="/" className="brand">
-      <span className="brand-symbol">
-        f<span>·</span>
-      </span>
+    <Link
+      to="/"
+      className={compact ? 'brand mobile-only' : 'brand'}
+      aria-label={compact ? 'Folio overview' : 'Folio'}
+    >
+      {!compact && (
+        <span className="brand-symbol">
+          f<span>·</span>
+        </span>
+      )}
       <span>
         folio<span className="brand-dot">.</span>
       </span>
@@ -616,6 +622,7 @@ function WorkspaceApp({
             >
               <Menu size={21} />
             </button>
+            <Brand compact />
             <span>Personal workspace</span>
             <span className="breadcrumb-sep">/</span>
             <strong>{name}</strong>
@@ -748,9 +755,9 @@ function WorkspaceApp({
         Quick add
       </button>
       <nav className="bottom-nav" aria-label="Mobile navigation">
-        <NavLink to="/" end>
-          <LayoutDashboard size={21} />
-          <span>Overview</span>
+        <NavLink to="/cards">
+          <CreditCard size={21} />
+          <span>Credit cards</span>
         </NavLink>
         <NavLink to="/transactions">
           <ArrowLeftRight size={21} />

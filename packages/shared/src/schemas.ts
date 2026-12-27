@@ -130,6 +130,11 @@ export const accountInput = z
       .default('INR'),
     archived: z.boolean().default(false),
     principal: minor.nullable().default(null),
+    financed_fee: minor.default(0),
+    opening_paid: minor.default(0),
+    balance_date: dateSchema.nullable().default(null),
+    first_due_date: dateSchema.nullable().default(null),
+    rate_estimated: z.boolean().default(false),
     rate_bps: z.number().int().min(0).max(10000).nullable().default(null),
     tenure_months: z.number().int().min(1).max(600).nullable().default(null),
     emi: positiveMinor.nullable().default(null),
@@ -186,6 +191,7 @@ export const paymentInput = z
     date: dateSchema,
     amount: positiveMinor,
     kind: z.enum(['emi', 'prepayment']),
+    interest: minor.optional(),
     account_id: idSchema,
   })
   .strict();
@@ -199,6 +205,7 @@ export const paymentSchema = z
     kind: z.enum(['emi', 'prepayment']),
     principal: minor,
     interest: minor,
+    allocation: z.enum(['auto', 'manual']).default('auto'),
     created_at: timestamp,
   })
   .strict();

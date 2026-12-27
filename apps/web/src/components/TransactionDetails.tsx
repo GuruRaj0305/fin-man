@@ -131,6 +131,11 @@ export function TransactionDetails({
             <Detail label="Loan payment">
               <p>
                 {loan?.name ?? 'Loan'} · {payment.kind === 'emi' ? 'EMI' : 'Prepayment'}
+                {payment.allocation === 'manual'
+                  ? ' · Manual split'
+                  : loan?.rate_estimated && payment.kind === 'emi'
+                    ? ' · Estimated split'
+                    : ''}
               </p>
               <p>
                 Principal: <Money value={payment.principal} currency={account?.currency} />

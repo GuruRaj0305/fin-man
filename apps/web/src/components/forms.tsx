@@ -2,12 +2,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  calculateEmi,
   cardPaymentSource,
   normalizeTags,
   EXPENSE_DATE_ERROR,
   dateSchema,
-  toMinor,
   type Account,
   type Transaction,
   type Dataset,
@@ -21,6 +19,7 @@ import { Dialog, Field, Money, AmountField, amount, str } from './ui';
 import { useCurrency } from '../currency';
 import { useWorkspace } from '../App';
 import { SearchableSelect } from './SearchableSelect';
+import { LoanFields, readLoanFields } from './LoanFields';
 import { TagInput } from './TagInput';
 
 function cleanAccount(a: Account) {
@@ -34,11 +33,13 @@ export function AccountDialog({
   onClose,
   existing,
   loan = false,
+  plan,
   card = false,
 }: {
   onClose: () => void;
   existing?: Account;
   loan?: boolean;
+  plan?: { lender: string; name: string };
   card?: boolean;
 }) {
   const { data } = useWorkspace();
@@ -55,17 +56,18 @@ export function AccountDialog({
           ? existing
             ? 'Edit credit card'
             : 'Add credit card'
-          : existing
-            ? 'Edit account'
-            : loan
-              ? 'A new loan'
+          : type === 'loan'
+            ? existing
+              ? 'Edit loan'
+              : plan
+                ? 'Add EMI plan'
+                : 'A new loan'
+            : existing
+              ? 'Edit account'
               : 'A new account'
       }
       onClose={onClose}
       onSubmit={async (f) => {
-        const principal = type === 'loan' ? amount(f, 'principal') : null,
-          rate = type === 'loan' ? toMinor(str(f, 'rate')) : null,
-          tenure = type === 'loan' ? Number(str(f, 'tenure')) : null;
         const input = {
           name: str(f, 'name'),
           type,
@@ -90,17 +92,7 @@ export function AccountDialog({
                 }
               : undefined,
           archived: existing?.archived ?? false,
-          principal,
-          rate_bps: rate,
-          tenure_months: tenure,
-          emi:
-            type === 'loan'
-              ? str(f, 'emi')
-                ? amount(f, 'emi')
-                : calculateEmi(principal!, rate!, tenure!)
-              : null,
-          start_date: type === 'loan' ? str(f, 'start_date') : null,
-          lender: type === 'loan' ? str(f, 'lender') : null,
+          ...(type === 'loan' ? readLoanFields(f) : {}),
         };
         const saved = (await save.mutateAsync({
           path: existing ? `/accounts/${existing.id}` : '/accounts',
@@ -116,7 +108,7 @@ export function AccountDialog({
           name="name"
           required
           maxLength={120}
-          defaultValue={existing?.name}
+          defaultValue={existing?.name ?? plan?.name}
           placeholder={
             type === 'credit_card'
               ? 'e.g. Everyday Visa'
@@ -126,7 +118,7 @@ export function AccountDialog({
           }
         />
       </Field>
-      {!card && !existing?.card && (
+      {!loan && !card && !existing?.card && (
         <Field label="Account type">
           <select
             name="type"
@@ -248,66 +240,7 @@ export function AccountDialog({
           min="-10000000000"
         />
       ) : (
-        <>
-          <div className="form-grid">
-            <AmountField
-              label="Principal"
-              name="principal"
-              value={existing?.principal ?? undefined}
-            />
-            <Field label="Annual interest rate (%)">
-              <input
-                type="number"
-                name="rate"
-                min="0"
-                max="100"
-                step="0.01"
-                required
-                defaultValue={
-                  existing?.rate_bps !== null && existing?.rate_bps !== undefined
-                    ? existing.rate_bps / 100
-                    : 8.5
-                }
-              />
-            </Field>
-            <Field label="Tenure (months)">
-              <input
-                name="tenure"
-                type="number"
-                min="1"
-                max="600"
-                required
-                defaultValue={existing?.tenure_months ?? 60}
-              />
-            </Field>
-            <AmountField
-              label="EMI (optional)"
-              name="emi"
-              required={false}
-              value={existing?.emi ?? undefined}
-            />
-            <Field label="Start date">
-              <input
-                type="date"
-                name="start_date"
-                required
-                defaultValue={existing?.start_date ?? today()}
-              />
-            </Field>
-            <Field label="Lender">
-              <input
-                name="lender"
-                maxLength={120}
-                defaultValue={existing?.lender ?? ''}
-                placeholder="Bank or lender"
-              />
-            </Field>
-          </div>
-          <p className="hint">
-            Leave EMI blank to calculate it from your loan terms. Payments split into principal and
-            interest automatically.
-          </p>
-        </>
+        <LoanFields existing={existing} lender={plan?.lender} data={data} />
       )}
     </Dialog>
   );

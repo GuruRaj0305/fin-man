@@ -4,6 +4,8 @@ import {
   decimalMoney,
   accountBalance,
   calculateEmi,
+  estimateLoanRate,
+  nextLoanDue,
   amortization,
   monthlyInterest,
   investmentSummary,
@@ -50,6 +52,27 @@ describe('balances', () => {
   });
 });
 describe('loan calculations', () => {
+  it('estimates a rate only for feasible terms and distinguishes unknown from zero', () => {
+    expect(estimateLoanRate(3106200, 12, 291223)).toBe(2233);
+    expect(estimateLoanRate(120000, 12, 10000)).toBe(0);
+    expect(estimateLoanRate(120000, 12, 9000)).toBeNull();
+    expect(amortization(120000, null, 12, 10000, '2025-01-01')).toEqual([]);
+    expect(amortization(120000, 0, null, 10000, '2025-01-01')).toHaveLength(12);
+  });
+  it('keeps the original due day for a prepayment and partial EMIs in the same cycle', () => {
+    const payments = [
+      { date: '2024-01-10', kind: 'prepayment' as const, amount: 30000 },
+      { date: '2024-01-15', kind: 'emi' as const, amount: 4000 },
+      { date: '2024-01-20', kind: 'emi' as const, amount: 6000 },
+      { date: '2024-02-29', kind: 'emi' as const, amount: 10000 },
+    ];
+    const due = (n: number) =>
+      nextLoanDue('2024-01-01', '2024-01-31', payments.slice(0, n), 10000).date;
+    expect(due(1)).toBe('2024-01-31');
+    expect(due(2)).toBe('2024-01-31');
+    expect(due(3)).toBe('2024-02-29');
+    expect(due(4)).toBe('2024-03-31');
+  });
   it('calculates EMI and conserves every paise of principal', () => {
     const emi = calculateEmi(10000000, 1200, 12),
       rows = amortization(10000000, 1200, 12, emi, '2025-01-31');

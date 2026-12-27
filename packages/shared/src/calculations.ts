@@ -154,6 +154,30 @@ export function calculateEmi(principal: number, rateBps: number, months: number)
     q = d ** BigInt(months);
   return Number((BigInt(principal) * r * p + d * (p - q) - 1n) / (d * (p - q)));
 }
+/** Match the stated fixed EMI to the closest nominal rate in whole basis points.
+ * This assumes equal monthly instalments on the original financed principal. */
+export function estimateLoanRate(principal: number, months: number, emi: number): number | null {
+  if (principal <= 0 || emi <= 0 || !Number.isInteger(months) || months < 1 || months > 600)
+    return null;
+  const payment = (bps: number) => calculateEmi(principal, bps, months);
+  if (emi < payment(0) || emi > payment(10000)) return null;
+  let low = 0,
+    high = 10000;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (payment(mid) < emi) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 && emi - payment(low - 1) <= payment(low) - emi ? low - 1 : low;
+}
+
+export function loanTrackingStart(loan: Pick<Account, 'balance_date' | 'start_date'>) {
+  return loan.balance_date ?? loan.start_date!;
+}
+
+export function openingPrincipal(loan: Pick<Account, 'principal' | 'opening_paid'>) {
+  return loan.principal! - loan.opening_paid;
+}
 export function addMonths(date: string, months: number): string {
   const d = new Date(`${date}T00:00:00Z`),
     day = d.getUTCDate();
@@ -172,15 +196,43 @@ export type ScheduleRow = {
   actual: boolean;
   kind: 'emi' | 'prepayment';
 };
+// Anchor every date to the original day, including after short months.
+export function nextLoanDue(
+  start: string,
+  firstDue: string | null,
+  payments: Pick<Payment, 'date' | 'kind' | 'amount'>[],
+  emi: number | null,
+) {
+  const anchor = firstDue ?? start;
+  let offset = firstDue ? 0 : 1;
+  let partial = 0;
+  const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  for (const payment of payments) {
+    // Keep the lender's day of month after a late payment. An early
+    // prepayment never consumes an EMI, and split payments count together.
+    const elapsed = monthIndex(payment.date) - monthIndex(anchor);
+    if (elapsed > offset) offset = elapsed;
+    if (payment.kind === 'emi') {
+      partial += payment.amount;
+      if (emi === null || partial >= emi) {
+        offset++;
+        partial = 0;
+      }
+    }
+    if (addMonths(anchor, offset) < payment.date) offset++;
+  }
+  return { anchor, offset, date: addMonths(anchor, offset) };
+}
 export function amortization(
   principal: number,
-  rateBps: number,
-  months: number,
-  emi: number,
+  rateBps: number | null,
+  months: number | null,
+  emi: number | null,
   start: string,
   payments: Pick<Payment, 'date' | 'principal' | 'interest' | 'amount' | 'kind'>[] = [],
+  firstDue: string | null = null,
 ): ScheduleRow[] {
-  if (!Number.isInteger(months) || months < 1 || months > 600)
+  if (months !== null && (!Number.isInteger(months) || months < 1 || months > 600))
     throw new Error('Invalid loan tenure');
   let balance = principal;
   const rows: ScheduleRow[] = [];
@@ -189,18 +241,16 @@ export function amortization(
     balance -= p.principal;
     rows.push({ ...p, balance, actual: true });
   }
-  if (balance && emi <= monthlyInterest(balance, rateBps))
-    throw new Error('EMI must exceed monthly interest');
-  let cursor = 1;
-  const last = rows.at(-1)?.date ?? start;
-  while (addMonths(start, cursor) <= last) cursor++;
-  for (let n = 0; balance > 0 && n < 1200; n++, cursor++) {
+  if (rateBps === null || emi === null || !balance) return rows;
+  if (emi <= monthlyInterest(balance, rateBps)) throw new Error('EMI must exceed monthly interest');
+  const { anchor, offset } = nextLoanDue(start, firstDue, rows, emi);
+  for (let n = 0; balance > 0 && n < 1200; n++) {
     const interest = monthlyInterest(balance, rateBps),
       amount = Math.min(emi, balance + interest),
       paid = amount - interest;
     balance -= paid;
     rows.push({
-      date: addMonths(start, cursor),
+      date: addMonths(anchor, offset + n),
       amount,
       principal: paid,
       interest,

@@ -19,9 +19,19 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
   });
   await post('/accounts', { name: 'Salary bank', type: 'bank', opening_balance: 100000 });
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('link', { name: 'Credit cards', exact: true }).click();
+  await page.goto('/transactions');
+  const mobile = page.getByRole('navigation', { name: 'Mobile navigation' });
+  const home = page.getByRole('banner').getByRole('link', { name: 'Folio overview' });
+  const cards = mobile.getByRole('link', { name: 'Credit cards', exact: true });
+  await expect(mobile.getByRole('link').first()).toHaveAccessibleName('Credit cards');
+  await expect(mobile.getByRole('link', { name: 'Overview' })).toHaveCount(0);
+  await expect(page.getByRole('banner')).not.toContainText('Transactions', { useInnerText: true });
+  await page.getByRole('button', { name: 'Toggle dark mode' }).click();
+  await page.screenshot({ path: '.local/qa/mobile-navigation.png', animations: 'disabled' });
+  await home.click();
+  await expect(page.locator('.net-worth-number')).toBeVisible();
+  await cards.click();
+  await expect(cards).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'Add credit card' }).click();
   const dialog = page.getByRole('dialog');
   const save = async (name: string) => {
@@ -39,6 +49,7 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
   await save('Save changes');
   await page.getByRole('link', { name: 'My daily card' }).click();
   await expect(page.locator('.credit-digits')).toContainText('0123');
+  await expect(cards).toHaveAttribute('aria-current', 'page');
   const balance = page.locator('.credit-balance strong');
   await expect(balance).toHaveText('₹0.00');
   for (const [action, amount, total] of [
@@ -69,7 +80,7 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
   await expect(page.getByText('Nothing here just yet')).toBeVisible();
   await page.getByLabel('Statement period').selectOption({ index: 1 });
   await expect(page.getByText('Card payment', { exact: true })).toBeVisible();
-  await page.goto('/');
+  await home.click();
   await expect(page.locator('.net-worth-number')).toHaveText('₹699.50');
   await expect(page.getByRole('link', { name: /Credit card debt/ })).toContainText('₹200.50');
   await page.goto('/reports');
@@ -164,6 +175,8 @@ test('desktop account creation, quick add and ordinary transfers use the same ca
   await page.getByRole('button', { name: 'Restore Travel' }).click();
   await expect(page.getByRole('button', { name: 'Add purchase' })).toBeVisible();
   await page.goto('/cards');
+  await expect(page.getByRole('banner')).toContainText('Credit cards', { useInnerText: true });
+  await expect(page.getByRole('navigation', { name: 'Mobile navigation' })).toBeHidden();
   await expect(page.getByRole('link', { name: 'Travel' })).toBeVisible();
   await page.screenshot({
     path: '.local/qa/credit-cards-desktop.png',

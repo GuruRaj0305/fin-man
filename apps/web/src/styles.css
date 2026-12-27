@@ -1726,31 +1726,6 @@ button.danger:focus-visible {
   font-size: 10px;
   color: var(--muted);
 }
-.loan-card > p {
-  font-size: 11px;
-  margin-top: 4px;
-}
-.loan-card .progress-label {
-  margin-top: 24px;
-}
-.loan-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-  padding-top: 17px;
-  font-size: 10px;
-  color: var(--muted);
-  gap: 10px;
-}
-.loan-card-footer strong {
-  display: block;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 550;
-  margin-top: 3px;
-}
 .load-more {
   margin-top: 18px;
 }
@@ -3390,13 +3365,17 @@ dialog::backdrop {
   }
   .sidebar {
     transform: translateX(-100%);
-    transition: transform 0.2s;
+    visibility: hidden;
+    transition:
+      transform 0.2s,
+      visibility 0.2s;
     width: 250px;
     z-index: 70;
     padding: 26px 20px;
   }
   .sidebar.is-open {
     transform: translateX(0);
+    visibility: visible;
   }
   .sidebar-backdrop {
     position: fixed;
@@ -3419,9 +3398,15 @@ dialog::backdrop {
     gap: 9px;
     font-size: 10px;
   }
-  .breadcrumb > span:first-of-type,
-  .breadcrumb-sep {
+  .breadcrumb > span,
+  .breadcrumb > strong {
     display: none;
+  }
+  .breadcrumb .brand {
+    color: var(--text);
+    font-size: 23px;
+    letter-spacing: -1px;
+    min-height: 44px;
   }
   .header-actions {
     gap: 10px;
@@ -3528,10 +3513,6 @@ dialog::backdrop {
   .card-footer .text-btn {
     font-size: 10px;
   }
-  .loan-card-footer {
-    flex-direction: column;
-    align-items: flex-start;
-  }
   .metric-grid {
     gap: 12px;
     margin-bottom: 17px;
@@ -3573,6 +3554,7 @@ dialog::backdrop {
     justify-content: center;
     gap: 3px;
     width: 60px;
+    min-height: 44px;
     font-size: 9px;
     color: var(--muted);
   }
@@ -3723,10 +3705,6 @@ dialog::backdrop {
   }
   .card-top {
     margin-bottom: 16px;
-  }
-  .loan-card-footer {
-    flex-direction: row;
-    align-items: center;
   }
   .account-balance {
     font-size: 27px;
@@ -4217,5 +4195,233 @@ dialog::backdrop {
   .shared-line > :first-child,
   .shared-usage {
     grid-column: 1/-1;
+  }
+}
+
+.loan-opening,
+.loan-estimate {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  font-size: 12px;
+}
+.loan-opening .credit-row + .credit-row {
+  margin-top: 8px;
+}
+.loan-opening small,
+.loan-estimate small,
+.lender-group small,
+.loan-breakdown dt {
+  display: block;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.loan-opening small,
+.loan-estimate small {
+  margin-top: 6px;
+}
+.loan-check {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 550;
+}
+.loan-opening .loan-check {
+  margin-top: 12px;
+}
+.loan-opening .form-grid {
+  margin-top: 14px;
+}
+.loan-check input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: #356354;
+  flex-shrink: 0;
+}
+.loan-terms-heading,
+.loan-payment-balance {
+  font-size: 13px;
+  margin: 6px 0 16px;
+}
+.loan-breakdown dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  margin: 20px 0 0;
+}
+.loan-breakdown dd {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 550;
+}
+.loan-breakdown .hint {
+  margin: 16px 0 0;
+}
+.lender-group,
+.loan-breakdown {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.lender-heading,
+.lender-plan {
+  display: grid;
+  align-items: center;
+  gap: 20px;
+}
+.lender-heading {
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) auto;
+  padding-bottom: 20px;
+}
+.lender-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lender-title h2,
+.lender-heading strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 550;
+}
+.lender-heading strong {
+  margin-top: 3px;
+}
+.lender-plan {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.lender-plan:last-child {
+  padding-bottom: 0;
+}
+.lender-plan h3 {
+  font-size: 14px;
+  font-weight: 550;
+}
+.lender-plan strong {
+  font-weight: 550;
+}
+.lender-plan .progress {
+  margin: 7px 0;
+}
+.lender-plan > svg,
+.lender-plan:hover h3 {
+  color: var(--green);
+}
+.lender-plan:hover h3 {
+  text-decoration: underline;
+}
+@media (max-width: 1020px) {
+  .loan-breakdown dl,
+  .lender-heading,
+  .lender-plan {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 15px;
+  }
+  .lender-heading .btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .lender-plan > div:first-child {
+    grid-column: 1/-1;
+    grid-row: 1;
+    padding-right: 24px;
+  }
+  .lender-plan > svg {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .lender-plan > div:nth-child(4) {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 520px) {
+  .lender-title .large-icon {
+    display: none;
+  }
+  .lender-heading .btn {
+    padding-inline: 9px;
+  }
+  .lender-heading strong,
+  .lender-title h2 {
+    font-size: 16px;
+  }
+  .loan-opening {
+    padding: 12px;
+  }
+  .loan-opening .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loan-opening .form-grid .field:last-child {
+    margin-bottom: 0;
+  }
+  .loan-breakdown dd {
+    font-size: 14px;
+  }
+}
+.loan-metrics {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .loan-metrics .metric {
+    padding: 14px;
+  }
+  .loan-metrics .metric > strong {
+    font-size: clamp(16px, 4.8vw, 21px);
+  }
+  .loan-table table,
+  .loan-table tbody {
+    display: block;
+    min-width: 0;
+  }
+  .loan-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .loan-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 10px;
+    padding: 15px 0;
+    border-top: 1px solid var(--line);
+  }
+  .loan-table tr td {
+    border: none;
+    min-width: 0;
+    white-space: normal;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    padding: 0;
+  }
+  .loan-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .loan-table tr td:nth-child(even) {
+    text-align: right;
+  }
+  .loan-history td:nth-child(5) {
+    font-weight: 600;
+  }
+  .loan-schedule td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .loan-schedule tr td[data-label]:nth-child(odd) {
+    text-align: right;
+  }
+  .loan-schedule tr td[data-label]:nth-child(even) {
+    text-align: left;
   }
 }

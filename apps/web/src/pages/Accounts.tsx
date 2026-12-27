@@ -6,6 +6,7 @@ import {
   Landmark,
   Banknote,
   ArrowUpRight,
+  Plus,
   Pencil,
   ArrowLeft,
   CalendarDays,
@@ -13,12 +14,12 @@ import {
   ArchiveRestore,
   Eye,
 } from 'lucide-react';
-import { accountBalance, monthlyInterest, EXPENSE_DATE_ERROR, type Account } from '@folio/shared';
+import { accountBalance, loanTrackingStart, type Account } from '@folio/shared';
 import { LoanNavigation } from './PersonalLoans';
 import { useWorkspace } from '../App';
-import { useSave, displayDate, today, percent } from '../lib';
+import { useSave, displayDate, today, percent, type LoanView } from '../lib';
 import { AccountDialog, archiveAccount } from '../components/forms';
-import { AccountPicker } from '../components/AccountPicker';
+import { LoanPaymentDialog } from '../components/LoanPaymentDialog';
 import {
   PageHeading,
   AddButton,
@@ -27,11 +28,6 @@ import {
   DeleteButton,
   Progress,
   SectionTitle,
-  Dialog,
-  Field,
-  AmountField,
-  amount,
-  str,
 } from '../components/ui';
 
 export function Accounts() {
@@ -207,87 +203,188 @@ export function Accounts() {
     </>
   );
 }
+function rateLabel(loan: Account) {
+  return loan.rate_bps === null
+    ? 'Rate unknown'
+    : (loan.rate_estimated ? 'Est. ' : '') + Number((loan.rate_bps / 100).toFixed(2)) + '% p.a.';
+}
+
+function lenderGroups(loans: LoanView[]) {
+  const groups = new Map<string, { name: string; plans: LoanView[]; currency: string }>();
+  for (const plan of loans) {
+    const name = (plan.loan.lender || plan.loan.name).trim().replace(/\s+/g, ' ');
+    const key = plan.loan.currency + '-' + name.toLowerCase();
+    const group = groups.get(key) ?? { name, plans: [], currency: plan.loan.currency };
+    group.plans.push(plan);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 export function Loans() {
   const { current: view } = useWorkspace(),
     [params, setParams] = useSearchParams(),
-    [add, setAdd] = useState(false),
+    [add, setAdd] = useState<true | { lender: string; name: string } | null>(null),
     creating = params.get('new') === '1';
   return (
     <>
       <PageHeading
         eyebrow="ONE PAYMENT AT A TIME"
         title="Bank & lender loans"
-        description="Track loans from banks, credit unions, businesses or other lenders with interest and EMI schedules."
+        description="Track each withdrawal or purchase as its own EMI plan. Use the same lender to see them together."
         action={<AddButton onClick={() => setAdd(true)}>Add loan</AddButton>}
       />
       <LoanNavigation />
       {view.loans.length ? (
-        <div className="card-grid">
-          {view.loans.map((l) => (
-            <section className="panel loan-card" key={l.loan.id}>
-              <div className="card-top">
-                <span className="large-icon">
-                  <Landmark size={23} />
-                </span>
-                <span className="pill">{l.outstanding ? 'In progress' : 'Paid off'}</span>
-              </div>
-              <Link to={`/loans/${l.loan.id}`} className="card-title">
-                <h2>{l.loan.name}</h2>
-                <ArrowUpRight size={18} />
-              </Link>
-              <p className="muted">
-                {l.loan.lender || 'Lender loan'} · {percent(l.loan.rate_bps! / 100)} p.a.
-              </p>
-              <div className="account-balance">
-                <Money value={l.outstanding} currency={l.loan.currency} />
-              </div>
-              <small className="muted">Outstanding principal</small>
-              <div className="progress-label">
-                <span>{percent(l.progress)} repaid</span>
-                <span>{l.remaining_months} payments left</span>
-              </div>
-              <Progress value={l.progress} label={`${l.loan.name} repaid`} />
-              <div className="loan-card-footer">
-                <span>
-                  Monthly EMI{' '}
+        lenderGroups(view.loans).map(({ name, plans, currency }) => {
+          const active = plans.filter(
+            (p) => p.outstanding > 0 && loanTrackingStart(p.loan) <= view.as_of,
+          );
+          const known = active.filter((p) => p.loan.emi !== null);
+          const missing = active.length - known.length;
+          return (
+            <section
+              className="panel lender-group"
+              key={currency + name}
+              aria-label={name + ' loans'}
+            >
+              <div className="lender-heading">
+                <div className="lender-title">
+                  <span className="large-icon">
+                    <Landmark size={22} />
+                  </span>
+                  <div>
+                    <h2>{name}</h2>
+                    <small>
+                      {active.length} active · {plans.length}{' '}
+                      {plans.length === 1 ? 'plan' : 'plans'}
+                    </small>
+                  </div>
+                </div>
+                <div>
+                  <small>Outstanding principal</small>
                   <strong>
-                    <Money value={l.loan.emi!} currency={l.loan.currency} />
+                    <Money
+                      value={active.reduce((s, p) => s + p.outstanding, 0)}
+                      currency={currency}
+                    />
                   </strong>
-                </span>
-                <Link to={`/loans/${l.loan.id}`} className="text-link">
-                  View journey
-                  <ArrowUpRight size={15} />
-                </Link>
+                </div>
+                <div>
+                  <small>{missing ? 'Known monthly EMIs' : 'Monthly EMIs'}</small>
+                  <strong>
+                    <Money
+                      value={
+                        missing && !known.length ? null : known.reduce((s, p) => s + p.loan.emi!, 0)
+                      }
+                      currency={currency}
+                    />
+                  </strong>
+                  {missing > 0 && <small>{missing} unspecified</small>}
+                </div>
+                <button
+                  className="btn secondary"
+                  disabled={!navigator.onLine}
+                  onClick={() => {
+                    let n = plans.length + 1;
+                    const prefix = name.slice(0, 100) + ' · Plan ';
+                    while (plans.some((p) => p.loan.name === prefix + n)) n++;
+                    setAdd({ lender: name, name: prefix + n });
+                  }}
+                >
+                  <Plus size={16} />
+                  Add EMI plan
+                </button>
+              </div>
+              <div className="lender-plans">
+                {plans.map((l) => (
+                  <Link
+                    key={l.loan.id}
+                    to={'/loans/' + l.loan.id}
+                    className="lender-plan"
+                    aria-label={l.loan.name}
+                  >
+                    <div>
+                      <h3>{l.loan.name}</h3>
+                      <small>
+                        {rateLabel(l.loan)} · {displayDate(l.loan.start_date!)}
+                      </small>
+                    </div>
+                    <div>
+                      <small>Monthly EMI</small>
+                      <strong>
+                        {l.loan.emi === null ? (
+                          'Not set'
+                        ) : (
+                          <Money value={l.loan.emi} currency={currency} />
+                        )}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>
+                        {!l.outstanding
+                          ? 'Status'
+                          : l.loan.first_due_date
+                            ? 'Next EMI'
+                            : 'Estimated next EMI'}
+                      </small>
+                      <strong>
+                        {!l.outstanding
+                          ? 'Paid off'
+                          : l.next_due
+                            ? displayDate(l.next_due)
+                            : 'Not set'}
+                      </strong>
+                    </div>
+                    <div>
+                      <div className="credit-row">
+                        <strong>
+                          <Money value={l.outstanding} currency={currency} />
+                        </strong>
+                        <small>{percent(l.progress)} repaid</small>
+                      </div>
+                      <Progress value={l.progress} label={l.loan.name + ' repaid'} />
+                      <small>
+                        {loanTrackingStart(l.loan) > view.as_of
+                          ? 'Upcoming · excluded from totals'
+                          : l.remaining_months === null
+                            ? 'Outstanding principal'
+                            : l.remaining_months + ' payments left'}
+                      </small>
+                    </div>
+                    <ArrowUpRight size={17} />
+                  </Link>
+                ))}
               </div>
             </section>
-          ))}
-        </div>
+          );
+        })
       ) : (
         <section className="panel">
           <Empty
             title="A clear path forward"
             action={<AddButton onClick={() => setAdd(true)}>Add your first loan</AddButton>}
           >
-            Track a loan and we’ll help you see the journey to your last payment.
+            Start with the amount borrowed. You can add your rate and EMI later.
           </Empty>
         </section>
       )}
       <div className="info-card">
         <Landmark size={22} />
         <p>
-          For money lent or borrowed without an EMI schedule, use{' '}
+          Enter each plan once. If you already track the debt in{' '}
           <Link className="text-link" to="/personal-loans">
             People & businesses
           </Link>
-          . Private records work even when the other party doesn’t use Folio. Record each debt in
-          one place to avoid counting it twice.
+          , adding it here will count it twice.
         </p>
       </div>
       {(add || creating) && (
         <AccountDialog
           loan
+          plan={add && add !== true ? add : undefined}
           onClose={() => {
-            setAdd(false);
+            setAdd(null);
             const next = new URLSearchParams(params);
             next.delete('new');
             setParams(next, { replace: true });
@@ -300,16 +397,10 @@ export function Loans() {
 export function LoanDetail() {
   const { id } = useParams(),
     { data, current: view } = useWorkspace(),
-    save = useSave(),
     [pay, setPay] = useState(false),
-    [paymentDate, setPaymentDate] = useState(today()),
-    [paymentAccount, setPaymentAccount] = useState(''),
     [edit, setEdit] = useState(false),
     [limit, setLimit] = useState(24);
-  const l = view.loans.find((l) => l.loan.id === id),
-    paymentAccounts = data.accounts.filter(
-      (a) => !a.archived && a.type !== 'loan' && !a.card && a.currency === l?.loan.currency,
-    );
+  const l = view.loans.find((l) => l.loan.id === id);
   const payments = data.loan_payments
     .filter((p) => p.loan_id === id)
     .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
@@ -328,25 +419,19 @@ export function LoanDetail() {
       <PageHeading
         eyebrow="YOUR REPAYMENT JOURNEY"
         title={l.loan.name}
-        description={`${l.loan.lender ?? 'Personal loan'} · Started ${displayDate(l.loan.start_date!)}`}
+        description={`${l.loan.lender || 'Lender loan'} · Started ${displayDate(l.loan.start_date!)}`}
         action={
           <div className="heading-actions">
             <button className="btn secondary" onClick={() => setEdit(true)}>
               Edit loan
             </button>
-            <AddButton
-              onClick={() => {
-                setPaymentDate(today());
-                setPaymentAccount('');
-                setPay(true);
-              }}
-            >
-              Record payment
-            </AddButton>
+            {l.outstanding > 0 && loanTrackingStart(l.loan) <= today() && (
+              <AddButton onClick={() => setPay(true)}>Record payment</AddButton>
+            )}
           </div>
         }
       />
-      <div className="metric-grid">
+      <div className="metric-grid loan-metrics">
         <div className="panel metric">
           <small>Outstanding principal</small>
           <strong>
@@ -354,45 +439,72 @@ export function LoanDetail() {
           </strong>
         </div>
         <div className="panel metric">
-          <small>Interest paid</small>
+          <small>{l.loan.balance_date ? 'Interest since tracking' : 'Interest paid'}</small>
           <strong>
             <Money value={l.interest_paid} currency={l.loan.currency} />
           </strong>
         </div>
         <div className="panel metric">
-          <small>Remaining payments</small>
-          <strong>
-            {l.remaining_months}
-            <span> months</span>
-          </strong>
-        </div>
-        <div className="panel metric">
           <small>Monthly EMI</small>
           <strong>
-            <Money value={l.loan.emi!} currency={l.loan.currency} />
+            <Money value={l.loan.emi} currency={l.loan.currency} />
           </strong>
+          {l.remaining_months !== null && <small>{l.remaining_months} payments left</small>}
+        </div>
+        <div className="panel metric">
+          <small>{l.loan.first_due_date ? 'Next EMI' : 'Estimated next EMI'}</small>
+          <strong>
+            {!l.outstanding ? 'Paid off' : l.next_due ? displayDate(l.next_due) : '—'}
+          </strong>
+          <small>{rateLabel(l.loan)}</small>
         </div>
       </div>
-      <section className="panel">
+      <section className="panel loan-breakdown">
         <SectionTitle
-          title="Look how far you’ve come"
+          title="Principal breakdown"
           action={<span className="badge income">{percent(l.progress)} repaid</span>}
         />
         <Progress value={l.progress} label="Principal repaid" />
-        <div className="progress-label">
-          <span>
-            Original principal <Money value={l.loan.principal!} currency={l.loan.currency} />
-          </span>
-          <span>{percent(l.loan.rate_bps! / 100)} annual interest</span>
-        </div>
+        <dl>
+          <div>
+            <dt>Amount received</dt>
+            <dd>
+              <Money value={l.loan.principal! - l.loan.financed_fee} />
+            </dd>
+          </div>
+          <div>
+            <dt>Financed fee</dt>
+            <dd>
+              <Money value={l.loan.financed_fee} />
+            </dd>
+          </div>
+          <div>
+            <dt>Financed principal</dt>
+            <dd>
+              <Money value={l.loan.principal!} />
+            </dd>
+          </div>
+          <div>
+            <dt>Principal paid</dt>
+            <dd>
+              <Money value={l.loan.principal! - l.outstanding} />
+            </dd>
+          </div>
+        </dl>
+        {l.loan.balance_date && (
+          <p className="hint">
+            Includes <Money value={l.loan.opening_paid} /> paid before tracking began on{' '}
+            {displayDate(l.loan.balance_date)}. Earlier payments have no linked expenses.
+          </p>
+        )}
       </section>
       <section className="panel">
         <SectionTitle
           title="Payment history"
-          description="EMI payments split into principal and interest. Prepayments reduce principal directly."
+          description="Prepayments reduce principal directly. Remove newer payments first to correct an earlier payment."
         />
         {payments.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll loan-table loan-history">
             <table>
               <thead>
                 <tr>
@@ -413,14 +525,19 @@ export function LoanDetail() {
                     </td>
                     <td>
                       <span className="badge">{p.kind}</span>
+                      {p.allocation === 'manual' ? (
+                        <small> · Manual split</small>
+                      ) : l.loan.rate_estimated && p.kind === 'emi' ? (
+                        <small> · Estimated</small>
+                      ) : null}
                     </td>
-                    <td>
+                    <td data-label="Principal">
                       <Money value={p.principal} />
                     </td>
-                    <td>
+                    <td data-label="Interest">
                       <Money value={p.interest} />
                     </td>
-                    <td>
+                    <td data-label="Amount">
                       <Money value={p.amount} />
                     </td>
                     <td>
@@ -435,64 +552,69 @@ export function LoanDetail() {
           <p className="muted padded">Your first payment is a step worth recording.</p>
         )}
       </section>
-      <section className="panel">
-        <SectionTitle
-          title="Amortization schedule"
-          description="Monthly reducing-balance interest, rounded to the nearest paise. Forecast updates after each payment."
-          action={<CalendarDays size={20} />}
-        />
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Payment</th>
-                <th>Principal</th>
-                <th>Interest</th>
-                <th>Balance</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {l.schedule.slice(0, limit).map((r, i) => (
-                <tr key={`${r.date}-${i}`}>
-                  <td>{displayDate(r.date)}</td>
-                  <td>
-                    <Money value={r.amount} currency={l.loan.currency} />
-                  </td>
-                  <td>
-                    <Money value={r.principal} currency={l.loan.currency} />
-                  </td>
-                  <td>
-                    <Money value={r.interest} currency={l.loan.currency} />
-                  </td>
-                  <td>
-                    <Money value={r.balance} currency={l.loan.currency} />
-                  </td>
-                  <td>
-                    <span className={`badge ${r.actual ? 'income' : ''}`}>
-                      {r.actual ? 'Recorded' : 'Forecast'}
-                    </span>
-                  </td>
+      {l.remaining_months !== null && l.schedule.length > 0 && (
+        <section className="panel">
+          <SectionTitle
+            title="Amortization schedule"
+            description="Monthly reducing-balance interest, rounded to the nearest paise. Forecast updates after each payment."
+            action={<CalendarDays size={20} />}
+          />
+          <div className="table-scroll loan-table loan-schedule">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Payment</th>
+                  <th>Principal</th>
+                  <th>Interest</th>
+                  <th>Balance</th>
+                  <th>Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {l.schedule.slice(0, limit).map((r, i) => (
+                  <tr key={`${r.date}-${i}`}>
+                    <td>{displayDate(r.date)}</td>
+                    <td data-label="Payment">
+                      <Money value={r.amount} currency={l.loan.currency} />
+                    </td>
+                    <td data-label="Principal">
+                      <Money value={r.principal} currency={l.loan.currency} />
+                    </td>
+                    <td data-label="Interest">
+                      <Money value={r.interest} currency={l.loan.currency} />
+                    </td>
+                    <td data-label="Balance">
+                      <Money value={r.balance} currency={l.loan.currency} />
+                    </td>
+                    <td>
+                      <span className={`badge ${r.actual ? 'income' : ''}`}>
+                        {r.actual ? 'Recorded' : 'Forecast'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {l.schedule.length > limit && (
+            <button className="btn secondary load-more" onClick={() => setLimit((n) => n + 24)}>
+              Show more payments
+            </button>
+          )}
+        </section>
+      )}
+      {!!l.outstanding && (
+        <div className="info-card">
+          <Landmark size={21} />
+          <p>
+            {l.remaining_months === null
+              ? 'Add a rate and monthly EMI to see a forecast. You can still record actual payments using the amounts on your lender’s statement.'
+              : 'Forecasts use monthly interest on the remaining balance. You can enter the actual payment split if your statement differs.'}
+            {l.loan.rate_estimated && ' The rate is estimated from your original EMI and tenure.'}
+          </p>
         </div>
-        {l.schedule.length > limit && (
-          <button className="btn secondary load-more" onClick={() => setLimit((n) => n + 24)}>
-            Show more payments
-          </button>
-        )}
-      </section>
-      <div className="info-card">
-        <Landmark size={21} />
-        <p>
-          The forecast uses your configured EMI and monthly interest. Each recorded EMI accrues one
-          month of interest; a prepayment accrues no interest. Your lender’s daily interest, fees,
-          and payment dates may differ.
-        </p>
-      </div>
+      )}
       <DeleteButton
         path={`/accounts/${id}`}
         label="Delete this loan"
@@ -501,72 +623,7 @@ export function LoanDetail() {
         }}
       />
       {edit && <AccountDialog existing={l.loan} loan onClose={() => setEdit(false)} />}
-      {pay && (
-        <Dialog
-          title="One step closer"
-          submit="Record payment"
-          submitDisabled={
-            !paymentDate ||
-            paymentDate > today() ||
-            !paymentAccounts.some((a) => a.id === paymentAccount)
-          }
-          onClose={() => setPay(false)}
-          onSubmit={async (f) => {
-            await save.mutateAsync({
-              path: `/loans/${id}/payments`,
-              body: {
-                date: str(f, 'date'),
-                amount: amount(f),
-                kind: str(f, 'kind'),
-                account_id: str(f, 'account_id'),
-              },
-            });
-          }}
-        >
-          <Field label="Payment type">
-            <select name="kind">
-              <option value="emi">EMI · principal + interest</option>
-              <option value="prepayment">Prepayment · principal only</option>
-            </select>
-          </Field>
-          <AmountField
-            value={Math.min(
-              l.loan.emi!,
-              l.outstanding + monthlyInterest(l.outstanding, l.loan.rate_bps!),
-            )}
-          />
-          <AccountPicker
-            label="Paid from"
-            accounts={paymentAccounts}
-            value={paymentAccount}
-            onChange={setPaymentAccount}
-            error={
-              !paymentAccounts.length
-                ? 'Add an active account in the loan currency first.'
-                : paymentAccount && !paymentAccounts.some((a) => a.id === paymentAccount)
-                  ? 'This account is unavailable. Choose another active account.'
-                  : undefined
-            }
-          />
-          <Field
-            label="Payment date"
-            error={paymentDate > today() ? EXPENSE_DATE_ERROR : undefined}
-          >
-            <input
-              type="date"
-              name="date"
-              required
-              max={today()}
-              value={paymentDate}
-              onChange={(event) => setPaymentDate(event.currentTarget.value)}
-            />
-          </Field>
-          <p className="hint">
-            Payments create an expense transaction. Enter them in date order. Remove newer payments
-            first if you need to correct an older one.
-          </p>
-        </Dialog>
-      )}
+      {pay && <LoanPaymentDialog detail={l} onClose={() => setPay(false)} />}
     </>
   );
 }
