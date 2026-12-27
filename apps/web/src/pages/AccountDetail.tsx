@@ -15,9 +15,10 @@ import {
   PageHeading,
   SectionTitle,
 } from '../components/ui';
+import { CardActivity } from './CreditCards';
 import { TransactionList } from './Transactions';
 
-export function AccountDetail() {
+export function AccountDetail({ cardPage = false }: { cardPage?: boolean }) {
   const { id = '' } = useParams(),
     { user } = useWorkspace(),
     navigate = useNavigate(),
@@ -32,9 +33,9 @@ export function AccountDetail() {
       retry: false,
     });
   const back = (
-    <Link className="back-link" to="/accounts">
+    <Link className="back-link" to={cardPage ? '/cards' : '/accounts'}>
       <ArrowLeft size={15} />
-      All accounts
+      {cardPage ? 'All credit cards' : 'All accounts'}
     </Link>
   );
   if (detail.isPending)
@@ -56,12 +57,16 @@ export function AccountDetail() {
       </>
     );
   const { account, stats, goals, delete_reason: deleteReason } = detail.data;
+  if (!!account.card !== cardPage)
+    return <Navigate to={(account.card ? '/cards/' : '/accounts/') + account.id} replace />;
   if (account.type === 'loan') return <Navigate to={`/loans/${account.id}`} replace />;
   return (
     <>
       {back}
       <PageHeading
-        eyebrow="YOUR ACCOUNT"
+        eyebrow={
+          cardPage ? (account.archived ? 'ARCHIVED CREDIT CARD' : 'CREDIT CARD') : 'YOUR ACCOUNT'
+        }
         title={account.name}
         description={`${stats.transaction_count} ${stats.transaction_count === 1 ? 'transaction' : 'transactions'} recorded`}
         action={
@@ -100,7 +105,7 @@ export function AccountDetail() {
               label={`Delete ${account.name}`}
               iconOnly
               disabledReason={deleteReason ?? undefined}
-              onDone={() => navigate('/accounts')}
+              onDone={() => navigate(cardPage ? '/cards' : '/accounts')}
             />
           </div>
         }
@@ -110,55 +115,62 @@ export function AccountDetail() {
           {error}
         </p>
       )}
-      <section className="panel account-detail-summary">
-        <div className="account-detail-balance">
-          <small>Current balance</small>
-          <strong>
-            <Money value={account.balance} currency={account.currency} />
-          </strong>
-          <p className="muted small">
-            Opening balance <Money value={account.opening_balance} currency={account.currency} />
-          </p>
-        </div>
-        <dl className="account-detail-meta">
-          <div>
-            <dt>Type</dt>
-            <dd>{account.type === 'bank' ? 'Current account' : account.type}</dd>
+      {account.card ? (
+        <CardActivity account={account} />
+      ) : (
+        <>
+          <section className="panel account-detail-summary">
+            <div className="account-detail-balance">
+              <small>Current balance</small>
+              <strong>
+                <Money value={account.balance} currency={account.currency} />
+              </strong>
+              <p className="muted small">
+                Opening balance{' '}
+                <Money value={account.opening_balance} currency={account.currency} />
+              </p>
+            </div>
+            <dl className="account-detail-meta">
+              <div>
+                <dt>Type</dt>
+                <dd>{account.type === 'bank' ? 'Current account' : account.type}</dd>
+              </div>
+              <div>
+                <dt>Currency</dt>
+                <dd>{account.currency}</dd>
+              </div>
+              <div>
+                <dt>Status</dt>
+                <dd>{account.archived ? 'Archived' : 'Active'}</dd>
+              </div>
+              <div>
+                <dt>Created</dt>
+                <dd>{displayDate(account.created_at)}</dd>
+              </div>
+            </dl>
+          </section>
+          <div
+            className="metric-grid account-activity-metrics"
+            aria-label="All recorded account activity"
+          >
+            {[
+              { label: 'Total income', amount: stats.income },
+              { label: 'Total expenses', amount: stats.expense },
+              { label: 'Transfers received', amount: stats.transfer_in },
+              { label: 'Transfers sent', amount: stats.transfer_out },
+              { label: 'Personal loan payments received', amount: stats.loan_in },
+              { label: 'Personal loan payments sent', amount: stats.loan_out },
+            ].map((metric) => (
+              <div className="panel metric" key={metric.label}>
+                <small>{metric.label}</small>
+                <strong>
+                  <Money value={metric.amount} currency={account.currency} />
+                </strong>
+              </div>
+            ))}
           </div>
-          <div>
-            <dt>Currency</dt>
-            <dd>{account.currency}</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd>{account.archived ? 'Archived' : 'Active'}</dd>
-          </div>
-          <div>
-            <dt>Created</dt>
-            <dd>{displayDate(account.created_at)}</dd>
-          </div>
-        </dl>
-      </section>
-      <div
-        className="metric-grid account-activity-metrics"
-        aria-label="All recorded account activity"
-      >
-        {[
-          { label: 'Total income', amount: stats.income },
-          { label: 'Total expenses', amount: stats.expense },
-          { label: 'Transfers received', amount: stats.transfer_in },
-          { label: 'Transfers sent', amount: stats.transfer_out },
-          { label: 'Personal loan payments received', amount: stats.loan_in },
-          { label: 'Personal loan payments sent', amount: stats.loan_out },
-        ].map((metric) => (
-          <div className="panel metric" key={metric.label}>
-            <small>{metric.label}</small>
-            <strong>
-              <Money value={metric.amount} currency={account.currency} />
-            </strong>
-          </div>
-        ))}
-      </div>
+        </>
+      )}
       {account.archived && (
         <div className="info-card">
           <Archive size={20} />
@@ -168,7 +180,7 @@ export function AccountDetail() {
           </p>
         </div>
       )}
-      <TransactionList key={account.id} accountId={account.id} />
+      {!account.card && <TransactionList key={account.id} accountId={account.id} />}
       {!!goals.length && (
         <section className="panel account-linked-goals">
           <SectionTitle

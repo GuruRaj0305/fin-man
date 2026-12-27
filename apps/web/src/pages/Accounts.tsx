@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   WalletCards,
+  CreditCard,
   Landmark,
   Banknote,
   ArrowUpRight,
@@ -40,7 +41,9 @@ export function Accounts() {
     [showArchived, setShowArchived] = useState(false),
     [error, setError] = useState(''),
     save = useSave();
-  const accounts = data.accounts.filter((a) => a.type !== 'loan' && (showArchived || !a.archived)),
+  const accounts = data.accounts.filter(
+      (a) => a.type !== 'loan' && !a.card && (showArchived || !a.archived),
+    ),
     recorded = data.transactions.filter((t) => t.date <= today()),
     creating = searchParams.get('new') === '1';
   const deletionReasons = useMemo(() => {
@@ -67,7 +70,15 @@ export function Accounts() {
         eyebrow="A PLACE FOR EVERYTHING"
         title="Your money, at a glance."
         description="From the everyday essentials to the rainy day fund."
-        action={<AddButton onClick={() => setEdit(true)}>Add account</AddButton>}
+        action={
+          <div className="heading-actions">
+            <Link className="btn secondary" to="/cards">
+              <CreditCard size={16} />
+              Credit cards
+            </Link>
+            <AddButton onClick={() => setEdit(true)}>Add account</AddButton>
+          </div>
+        }
       />
       <label className={`archive-toggle${showArchived ? ' is-active' : ''}`}>
         <input
@@ -297,7 +308,7 @@ export function LoanDetail() {
     [limit, setLimit] = useState(24);
   const l = view.loans.find((l) => l.loan.id === id),
     paymentAccounts = data.accounts.filter(
-      (a) => !a.archived && a.type !== 'loan' && a.currency === l?.loan.currency,
+      (a) => !a.archived && a.type !== 'loan' && !a.card && a.currency === l?.loan.currency,
     );
   const payments = data.loan_payments
     .filter((p) => p.loan_id === id)

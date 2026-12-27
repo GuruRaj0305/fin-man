@@ -60,7 +60,9 @@ export function TransactionDetails({
       </div>
       <div className="dialog-body transaction-details">
         <div className="transaction-details-summary">
-          <span className={`badge ${transaction.type}`}>{transactionLabels[transaction.type]}</span>
+          <span className={`badge ${transaction.type}`}>
+            {destination?.card ? 'Card payment' : transactionLabels[transaction.type]}
+          </span>
           <strong className={isIncoming(transaction.type) ? 'positive' : ''}>
             {isIncoming(transaction.type)
               ? '+'

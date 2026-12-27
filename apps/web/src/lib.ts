@@ -116,6 +116,7 @@ export type Overview = {
   expense: number;
   savings_rate: number;
   loan_outstanding: number;
+  card_outstanding: number;
   personal_lent: number;
   personal_borrowed: number;
   investment_profit: number;

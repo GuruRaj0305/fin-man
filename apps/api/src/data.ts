@@ -10,6 +10,8 @@ import {
   goalProgress,
   budgetProgress,
   accountBalance,
+  cardPaymentSource,
+  netExpense,
   EXPENSE_DATE_ERROR,
   personalLoanTotals,
   privateLoanTransactions,
@@ -63,13 +65,39 @@ export function decode(table: Table, row: Row, userId: number): Row {
     for (const key of referenceKeys)
       if (typeof row[key] === 'string') row[key] = row[key].slice(`${userId}:`.length);
   if (table === 'accounts' || table === 'categories') row.archived = !!row.archived;
-  if (table === 'transactions') row.tags = JSON.parse(String(row.tags));
+  if (table === 'accounts') {
+    if (row.credit_limit != null) {
+      row.type = 'credit_card';
+      row.card = {
+        credit_limit: row.credit_limit,
+        statement_day: row.statement_day,
+        due_day: row.due_day,
+        opening_date: row.opening_date,
+        last_four: row.last_four,
+      };
+    }
+    for (const key of ['credit_limit', 'statement_day', 'due_day', 'opening_date', 'last_four'])
+      delete row[key];
+  }
+  if (table === 'transactions') {
+    row.tags = JSON.parse(String(row.tags));
+    if (row.refund_id) row.type = 'refund';
+    delete row.refund_id;
+  }
   if (table === 'private_repayments') row.reversed = !!row.reversed;
   return row;
 }
 export async function loadData(db: D1Database, userId: number): Promise<Dataset> {
   const results = await db.batch<Row>([
-    ...tables.map((t) => db.prepare(`SELECT * FROM ${t} WHERE user_id=?`).bind(userId)),
+    ...tables.map((t) => {
+      const sql =
+        t === 'accounts'
+          ? 'SELECT a.*, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id WHERE a.user_id=?'
+          : t === 'transactions'
+            ? 'SELECT t.*, r.id AS refund_id FROM transactions t LEFT JOIN card_refunds r ON t.id=r.id WHERE t.user_id=?'
+            : `SELECT * FROM ${t} WHERE user_id=?`;
+      return db.prepare(sql).bind(userId);
+    }),
     db.prepare('SELECT currency FROM users WHERE id=?').bind(userId),
     db.prepare('SELECT * FROM personal_loan_entries WHERE user_id=?').bind(userId),
   ]);
@@ -136,6 +164,68 @@ export function insert(
     )
     .bind(...values);
 }
+// D1's original type constraints are shared by the existing foreign keys and
+// loan triggers. Store cards on the non-cash ledger and refunds as credits.
+// The extension rows identify their public types and commit in the same batch.
+export function writeRows(
+  db: D1Database,
+  userId: number,
+  table: Table,
+  rows: Row[],
+  upsert = false,
+) {
+  if (!rows.length) return [];
+  const ledger = rows.map((row) => {
+    if (table === 'accounts' && row.card) {
+      const base = { ...row, type: 'investment' } as Row;
+      delete base.card;
+      return base;
+    }
+    if (table === 'transactions' && row.type === 'refund') return { ...row, type: 'income' };
+    return row;
+  });
+  const writes =
+    ledger.length === 1
+      ? [insert(db, userId, table, ledger[0], upsert)]
+      : bulkInsert(db, userId, table, ledger, upsert);
+  if (table !== 'accounts' && table !== 'transactions') return writes;
+  const extension = table === 'accounts' ? 'credit_cards' : 'card_refunds';
+  // Bind only portable IDs and join back to an owned parent on every write.
+  // Chunk to keep JSON values under D1's binding limit even on large restores.
+  for (let start = 0; start < rows.length; start += 5000) {
+    const chunk = rows.slice(start, start + 5000);
+    if (upsert)
+      writes.push(
+        db
+          .prepare(
+            `DELETE FROM ${extension} WHERE id IN (SELECT p.id FROM json_each(?) j CROSS JOIN ${table} p ON p.id=j.value WHERE p.user_id=?)`,
+          )
+          .bind(JSON.stringify(chunk.map((r) => storageId(userId, String(r.id)))), userId),
+      );
+    const details = chunk
+      .filter((r) => (table === 'accounts' ? r.card : r.type === 'refund'))
+      .map((r) => ({
+        id: storageId(userId, String(r.id)),
+        ...(r.card as Row | undefined),
+      }));
+    if (!details.length) continue;
+    const fields =
+      table === 'accounts'
+        ? ['credit_limit', 'statement_day', 'due_day', 'opening_date', 'last_four']
+        : [];
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO ${extension} (${['id', ...fields].join(',')})
+       SELECT ${['p.id', ...fields.map((k) => `json_extract(j.value,'$.${k}')`)].join(',')}
+       FROM json_each(?) j CROSS JOIN ${table} p ON p.id=json_extract(j.value,'$.id') WHERE p.user_id=?`,
+        )
+        .bind(JSON.stringify(details), userId),
+    );
+  }
+  return writes;
+}
+
 /** JSON bulk inserts keep imports within Workers' D1 query limits. Bound JSON chunks
  * stay below D1's 2 MB value limit; all statements still commit in one atomic batch. */
 export function bulkInsert(
@@ -201,6 +291,14 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
       'Use a valid currency with two decimal minor units, such as INR, USD or EUR',
     );
   }
+  assert((a.type === 'credit_card') === !!a.card, 'Provide card terms only for a credit card');
+  if (a.card) {
+    assert(a.opening_balance <= 0, 'Card opening debt must be recorded as a negative balance');
+    assert(
+      !/\d{13,19}/.test(a.name.replace(/[ -]/g, '')),
+      'Use a nickname and only the last four digits of the card',
+    );
+  }
   if (a.type === 'loan') {
     assert(
       a.principal !== null &&
@@ -223,6 +321,10 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
     );
   if (updating) {
     const old = data.accounts.find((v) => v.id === a.id);
+    assert(
+      !!old?.card === !!a.card,
+      'Create a separate credit card instead of changing the account type',
+    );
     const referenced =
       data.transactions.some((t) => t.account_id === a.id || t.to_account_id === a.id) ||
       data.goals.some((g) => g.account_id === a.id);
@@ -255,6 +357,12 @@ export function validateTransaction(t: Transaction, data: Dataset, importing = f
   }
   assert(!t.type.startsWith('loan_'), 'Loan entries must come from a recorded loan');
   assert(a.type !== 'loan', 'Record loan repayments from the loan detail page');
+  assert(
+    !a.card || t.type === 'expense' || t.type === 'refund',
+    'Use a credit card for expenses and refunds only',
+  );
+  assert(t.type !== 'refund' || a.card, 'Refunds require a credit card');
+  if (a.card) assert(t.date >= a.card.opening_date, 'Transaction precedes the card opening date');
   if (!importing) assert(!a.archived, 'Choose an active account');
   if (t.type === 'transfer') {
     assert(
@@ -266,17 +374,36 @@ export function validateTransaction(t: Transaction, data: Dataset, importing = f
       b.type !== 'loan' && b.currency === a.currency,
       'Transfer accounts must have the same currency and cannot be loans',
     );
+    if (b.card) {
+      assert(cardPaymentSource(a), 'Pay a credit card from a bank, savings or cash account');
+      assert(t.date >= b.card.opening_date, 'Payment precedes the card opening date');
+    }
     if (!importing) assert(!b.archived, 'Destination account is archived');
   } else {
     assert(!t.to_account_id, 'Only transfers have a destination account');
     const cat = data.categories.find((c) => c.id === t.category_id);
-    assert(cat && cat.type === t.type, 'Choose a matching category');
+    assert(
+      cat && cat.type === (t.type === 'refund' ? 'expense' : t.type),
+      'Choose a matching category',
+    );
     if (!importing) assert(!cat.archived, 'Choose an active category');
   }
 }
 // Validate writes separately so old future-dated rows remain readable and correctable.
 export function validateExpenseDate(t: Pick<Transaction, 'type' | 'date'>, today: string) {
   assert(t.type !== 'expense' || t.date <= today, EXPENSE_DATE_ERROR);
+  assert(t.type !== 'refund' || t.date <= today, 'Refund date must be today or earlier');
+}
+export function validateCardDates(accounts: Account[], transactions: Transaction[], today: string) {
+  const cards = new Set<string>();
+  for (const account of accounts)
+    if (account.card) {
+      assert(account.card.opening_date <= today, 'Card opening date must be today or earlier');
+      cards.add(account.id);
+    }
+  for (const t of transactions)
+    if (t.to_account_id && cards.has(t.to_account_id))
+      assert(t.date <= today, 'Card payment date must be today or earlier');
 }
 export function validatePrivateLoans(
   d: Pick<
@@ -373,10 +500,9 @@ export function validateDataset(d: Dataset) {
         t && t.type === 'expense' && t.amount === p.amount && t.date === p.date,
         'Loan payment must match its expense transaction',
       );
-      assert(
-        findAccount(d, t.account_id).currency === loan.currency,
-        'Loan payment currency mismatch',
-      );
+      const source = findAccount(d, t.account_id);
+      assert(!source.card, 'Credit cards cannot fund loan payments');
+      assert(source.currency === loan.currency, 'Loan payment currency mismatch');
       assert(
         !usedTransactions.has(p.transaction_id),
         'A transaction cannot be linked to multiple payments',
@@ -445,7 +571,14 @@ export function validateDataset(d: Dataset) {
     magnitude <= BigInt(Number.MAX_SAFE_INTEGER),
     'Combined monetary values exceed the safe integer range',
   );
-  d.accounts.forEach((a) => accountBalance(a, d.transactions));
+  for (const a of d.accounts) {
+    const balance = accountBalance(a, d.transactions);
+    if (a.card && a.archived)
+      assert(
+        balance === 0,
+        'Settle the credit card balance before archiving it or restore the card to edit its history',
+      );
+  }
 }
 export function loanDetails(data: Dataset, id: string, asOf = '9999-12-31') {
   const loan = findAccount(data, id);
@@ -511,7 +644,9 @@ export function overview(data: Dataset, month: string, today: string) {
   const asOf = end < today ? end : today;
   // An opening balance starts on account creation, or the first recorded date
   // when a user adds backdated history to a newly created account.
-  const starts = new Map(data.accounts.map((a) => [a.id, a.created_at.slice(0, 10)]));
+  const starts = new Map(
+    data.accounts.map((a) => [a.id, a.card?.opening_date ?? a.created_at.slice(0, 10)]),
+  );
   for (const t of data.transactions)
     for (const id of [t.account_id, t.to_account_id])
       if (id && t.date < (starts.get(id) ?? t.date)) starts.set(id, t.date);
@@ -535,18 +670,22 @@ export function overview(data: Dataset, month: string, today: string) {
     .reduce((s, l) => s + l.outstanding, 0);
   const personal = personalLoanTotals(baseTx, asOf, data.private_loans);
   // Investment accounts can hold cash; portfolio holdings represent separate manually tracked assets.
+  // Card balances are signed. Debt reduces net worth here exactly once.
   const assets =
     accounts
       .filter((a) => a.type !== 'loan' && a.currency === currency && starts.get(a.id)! <= asOf)
       .reduce((s, a) => s + a.balance, 0) + investmentValue;
+  const cardOutstanding = accounts
+    .filter((a) => a.card && a.currency === currency && starts.get(a.id)! <= asOf)
+    .reduce((sum, a) => sum + Math.max(0, -a.balance), 0);
   const monthlyTx = baseTx.filter((t) => t.date.startsWith(month));
   const income = monthlyTx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
-    expense = monthlyTx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    expense = monthlyTx.reduce((s, t) => s + netExpense(t), 0);
   const categories = data.categories.map((c) => ({
     ...c,
     total: monthlyTx
-      .filter((t) => t.category_id === c.id && t.type === c.type)
-      .reduce((s, t) => s + t.amount, 0),
+      .filter((t) => t.category_id === c.id)
+      .reduce((s, t) => s + (c.type === 'income' ? t.amount : netExpense(t)), 0),
   }));
   const history = Array.from({ length: 12 }, (_, i) => {
     const date = new Date(
@@ -578,7 +717,7 @@ export function overview(data: Dataset, month: string, today: string) {
     return {
       month: key,
       income: period.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
-      expense: period.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
+      expense: period.reduce((s, t) => s + netExpense(t), 0),
       net_worth:
         relevant.reduce(
           (s, a) =>
@@ -622,6 +761,7 @@ export function overview(data: Dataset, month: string, today: string) {
     expense,
     savings_rate: income > 0 ? ((income - expense) / income) * 100 : 0,
     loan_outstanding: loanOutstanding,
+    card_outstanding: cardOutstanding,
     investment_profit: investmentValue - totalInvested,
     investment_return:
       totalInvested > 0 ? ((investmentValue - totalInvested) / totalInvested) * 100 : null,

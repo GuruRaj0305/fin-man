@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { isIncoming, transactionLabels } from '@folio/shared';
+import { workspaceCards, isIncoming, transactionLabels } from '@folio/shared';
 import {
   ArrowUpRight,
   ArrowDownLeft,
@@ -16,6 +16,10 @@ import { PageHeading, Money, Empty, Progress, SectionTitle } from '../components
 import { CashFlowChart, ExpenseChart, WealthChart, InvestmentChart } from '../components/charts';
 export function Dashboard() {
   const { view, data, month } = useWorkspace();
+  const cards = workspaceCards(data, view.as_of);
+  const overdue = cards.reduce((sum, c) => sum + c.summary.overdue, 0);
+  const upcoming = cards.flatMap((c) => c.summary.upcoming);
+  const nextDue = upcoming.map((item) => item.date).sort()[0];
   const monthName = new Date(`${month}-01T12:00:00`).toLocaleDateString('en-IN', {
     month: 'long',
     year: 'numeric',
@@ -111,6 +115,41 @@ export function Dashboard() {
           </div>
         </div>
       </div>
+      {(view.card_outstanding > 0 || cards.some((c) => !c.account.archived)) && (
+        <div className="personal-loan-overview panel">
+          <p>
+            Credit card debt{' '}
+            <strong>
+              <Money value={view.card_outstanding} />
+            </strong>
+            <small>Included in net worth as of {displayDate(view.as_of)}</small>
+          </p>
+          {overdue > 0 && (
+            <p>
+              Overdue
+              <strong className="negative">
+                <Money value={overdue} />
+              </strong>
+            </p>
+          )}
+          {nextDue && (
+            <p>
+              Due {displayDate(nextDue)}
+              <strong>
+                <Money
+                  value={upcoming.reduce(
+                    (sum, item) => (item.date === nextDue ? sum + item.amount : sum),
+                    0,
+                  )}
+                />
+              </strong>
+            </p>
+          )}
+          <Link className="text-link" to="/cards">
+            View cards & bills <ArrowRight size={15} />
+          </Link>
+        </div>
+      )}
       {(view.personal_lent > 0 || view.personal_borrowed > 0) && (
         <div className="personal-loan-overview panel">
           <p>
@@ -213,8 +252,12 @@ export function Dashboard() {
                       <Money value={t.amount} />
                     </strong>
                     <small>
-                      {data.categories.find((c) => c.id === t.category_id)?.name ??
-                        (t.personal_loan_id ? transactionLabels[t.type] : 'Between accounts')}
+                      {t.type === 'refund'
+                        ? 'Card refund'
+                        : data.accounts.find((a) => a.id === t.to_account_id)?.card
+                          ? 'Card payment'
+                          : (data.categories.find((c) => c.id === t.category_id)?.name ??
+                            (t.personal_loan_id ? transactionLabels[t.type] : 'Between accounts'))}
                     </small>
                   </div>
                 </div>

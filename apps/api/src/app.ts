@@ -20,6 +20,7 @@ import {
   idSchema,
   dateSchema,
   monthlyInterest,
+  netExpense,
   accountBalance,
   transactionBalanceHistory,
   decimalMoney,
@@ -44,6 +45,8 @@ import {
   storageId,
   insert,
   bulkInsert,
+  writeRows,
+  validateCardDates,
   tables,
   assert,
   DomainError,
@@ -160,7 +163,8 @@ export function createApp(env: Env) {
       if (transaction.account_id === id) {
         stats.transaction_count++;
         if (transaction.type === 'income') stats.income += transaction.amount;
-        else if (transaction.type === 'expense') stats.expense += transaction.amount;
+        else if (transaction.type === 'expense' || transaction.type === 'refund')
+          stats.expense += netExpense(transaction);
         else if (transaction.type === 'transfer') stats.transfer_out += transaction.amount;
         else if (transaction.type === 'loan_borrowed' || transaction.type === 'loan_repayment_in')
           stats.loan_in += transaction.amount;
@@ -214,16 +218,18 @@ export function createApp(env: Env) {
       (t) =>
         ids.has(t.account_id) &&
         t.date <= res.locals.today &&
-        (t.type === 'income' || t.type === 'expense') &&
+        (t.type === 'income' || t.type === 'expense' || t.type === 'refund') &&
         (q.month ? t.date.startsWith(q.month) : t.date.startsWith(String(q.year))),
     );
     return res.json({
       currency: data.currency,
       income: tx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
-      expense: tx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
+      expense: tx.reduce((s, t) => s + netExpense(t), 0),
       categories: data.categories.map((c) => ({
         ...c,
-        amount: tx.filter((t) => t.category_id === c.id).reduce((s, t) => s + t.amount, 0),
+        amount: tx
+          .filter((t) => t.category_id === c.id)
+          .reduce((s, t) => s + (c.type === 'income' ? t.amount : netExpense(t)), 0),
       })),
     });
   });
@@ -294,8 +300,11 @@ export function createApp(env: Env) {
           'Choose an active account',
         );
       const candidate = { ...data, [table]: [...data[table], row] } as Dataset;
+      if (table === 'accounts') validateCardDates([row as Account], [], res.locals.today);
+      if (table === 'transactions')
+        validateCardDates(data.accounts, [row as Transaction], res.locals.today);
       validateDataset(candidate);
-      await insert(env.DB, res.locals.user.id, table, row).run();
+      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row]));
       return res.status(201).json(row);
     });
     app.put(`${prefix}/${path}/:id`, async (req, res) => {
@@ -328,8 +337,11 @@ export function createApp(env: Env) {
         ...data,
         [table]: data[table].map((r) => (r.id === id ? row : r)),
       } as Dataset;
+      if (table === 'accounts') validateCardDates([row as Account], [], res.locals.today);
+      if (table === 'transactions')
+        validateCardDates(data.accounts, [row as Transaction], res.locals.today);
       validateDataset(candidate);
-      await insert(env.DB, res.locals.user.id, table, row, true).run();
+      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row], true));
       return res.json(row);
     });
     app.delete(`${prefix}/${path}/:id`, async (req, res) => {
@@ -358,6 +370,14 @@ export function createApp(env: Env) {
             'Loan entries can only be corrected on the loan detail page. Shared records require both participants’ approval.',
             409,
           );
+        const target = data.transactions.find((t) => t.id === id)!;
+        assert(
+          !data.accounts.some(
+            (a) =>
+              a.card && a.archived && (a.id === target.account_id || a.id === target.to_account_id),
+          ),
+          'Restore this card before deleting transactions',
+        );
         const payment = data.loan_payments.find((p) => p.transaction_id === id);
         if (payment) {
           const payments = loanDetails(data, payment.loan_id).payments;
@@ -419,6 +439,7 @@ export function createApp(env: Env) {
       source &&
         !source.archived &&
         source.type !== 'loan' &&
+        !source.card &&
         source.currency === detail.loan.currency,
       'Choose an active payment account in the same currency',
     );
@@ -680,6 +701,7 @@ export function createApp(env: Env) {
       reversed: correctedPayments.has(p.id),
     }));
     data = { ...data, currency, accounts: data.accounts.map((a) => ({ ...a, currency })) };
+    validateCardDates(data.accounts, data.transactions, res.locals.today);
     validateDataset({
       ...data,
       transactions: [...data.transactions, ...managed, ...privateLoanTransactions(data)],
@@ -725,7 +747,7 @@ export function createApp(env: Env) {
         );
     for (const t of tables.filter((t) => !privateTables.some((p) => p === t)))
       statements.push(
-        ...bulkInsert(
+        ...writeRows(
           env.DB,
           res.locals.user.id,
           t,
@@ -788,7 +810,8 @@ export function createApp(env: Env) {
       validateTransaction(t as Transaction, data);
     });
     validateDataset({ ...data, transactions: [...data.transactions, ...(rows as Transaction[])] });
-    await env.DB.batch(bulkInsert(env.DB, res.locals.user.id, 'transactions', rows));
+    validateCardDates(data.accounts, rows as Transaction[], res.locals.today);
+    await env.DB.batch(writeRows(env.DB, res.locals.user.id, 'transactions', rows));
     return res.status(201).json({ ok: true, records: rows.length });
   });
 

@@ -94,10 +94,25 @@ export const privateCorrectionSchema = z
 export type PrivateLoanRecord = z.infer<typeof privateLoanSchema>;
 export type PrivateRepaymentRecord = z.infer<typeof privateRepaymentSchema>;
 export type PrivateCorrectionRecord = z.infer<typeof privateCorrectionSchema>;
+const cardDay = z.number().int().min(1).max(31);
+export const cardTerms = z
+  .object({
+    credit_limit: positiveMinor,
+    statement_day: cardDay,
+    due_day: cardDay,
+    opening_date: dateSchema,
+    last_four: z
+      .string()
+      .regex(/^(?:[0-9]{4})?$/)
+      .default(''),
+  })
+  .strict();
+export type CardTerms = z.infer<typeof cardTerms>;
 export const accountInput = z
   .object({
     name: text,
-    type: z.enum(['savings', 'bank', 'cash', 'loan', 'investment']),
+    type: z.enum(['savings', 'bank', 'cash', 'loan', 'investment', 'credit_card']),
+    card: cardTerms.optional(),
     opening_balance: signedMinor.default(0),
     currency: z
       .string()
@@ -120,7 +135,7 @@ export const categorySchema = categoryInput.extend(base);
 export const transactionInput = z
   .object({
     date: dateSchema,
-    type: z.enum(['income', 'expense', 'transfer']),
+    type: z.enum(['income', 'expense', 'transfer', 'refund']),
     amount: positiveMinor,
     account_id: idSchema,
     to_account_id: idSchema.nullable().default(null),
@@ -134,6 +149,7 @@ export const transactionTypes = [
   'income',
   'expense',
   'transfer',
+  'refund',
   'loan_lent',
   'loan_borrowed',
   'loan_repayment_in',

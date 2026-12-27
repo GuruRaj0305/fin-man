@@ -102,6 +102,13 @@ export function CashFlowChart({ data }: { data: Overview['history'] }) {
 export function ExpenseChart({ data }: { data: { name: string; total: number }[] }) {
   const currency = useCurrency();
   const categories = data.filter((d) => d.total > 0);
+  if (!categories.length && data.some((d) => d.total < 0))
+    return (
+      <Empty title="Net refunds">
+        {formatMoney(-data.reduce((sum, c) => sum + c.total, 0), currency)} more refunded than spent
+        in this period.
+      </Empty>
+    );
   return categories.length ? (
     <div className="donut-layout">
       <div className="donut-chart" role="img" aria-label="Expense breakdown by category">
@@ -128,17 +135,17 @@ export function ExpenseChart({ data }: { data: { name: string; total: number }[]
           </PieChart>
         </ResponsiveContainer>
         <div className="donut-label">
-          <small>Spent this month</small>
+          <small>{data.some((d) => d.total < 0) ? 'Net spending' : 'Spent'}</small>
           <strong>
             {formatMoney(
-              categories.reduce((n, c) => n + c.total, 0),
+              data.reduce((n, c) => n + c.total, 0),
               currency,
             )}
           </strong>
         </div>
       </div>
       <div className="category-legend">
-        {categories.slice(0, 6).map((c, i) => (
+        {[...categories, ...data.filter((d) => d.total < 0)].slice(0, 6).map((c, i) => (
           <div key={c.name}>
             <span className="legend-dot" style={{ background: colors[i % colors.length] }} />
             <span>{c.name}</span>

@@ -25,7 +25,13 @@ import { TransactionDetails } from '../components/TransactionDetails';
 export function Transactions() {
   return <TransactionList />;
 }
-export function TransactionList({ accountId: scopedAccountId }: { accountId?: string }) {
+export function TransactionList({
+  accountId: scopedAccountId,
+  statements,
+}: {
+  accountId?: string;
+  statements?: { date: string; from: string }[];
+}) {
   const { data, user } = useWorkspace(),
     [search, setSearch] = useState(''),
     deferred = useDeferredValue(search),
@@ -78,9 +84,36 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
             title="Transactions"
             description="All entries involving this account, including transfers."
             action={
-              selectedAccount?.archived ? (
+              statements?.length ? (
+                <select
+                  aria-label="Statement period"
+                  className="statement-filter"
+                  value={
+                    statements.find((s) => s.from === from && s.date === to)?.date ??
+                    (from || to ? 'custom' : '')
+                  }
+                  onChange={(event) => {
+                    const statement = statements.find((s) => s.date === event.target.value);
+                    setFrom(statement?.from ?? '');
+                    setTo(statement?.date ?? '');
+                    setPage(1);
+                  }}
+                >
+                  <option value="">All dates</option>
+                  {statements.map((s) => (
+                    <option value={s.date} key={s.date}>
+                      Statement · {displayDate(s.date)}
+                    </option>
+                  ))}
+                  {(from || to) && (
+                    <option value="custom" disabled>
+                      Custom dates
+                    </option>
+                  )}
+                </select>
+              ) : selectedAccount?.archived ? (
                 <span className="hint">Restore this account to add transactions.</span>
-              ) : (
+              ) : selectedAccount?.card ? null : (
                 <AddButton onClick={() => setEdit(true)}>Add transaction</AddButton>
               )
             }
@@ -172,6 +205,7 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
               <option value="income">Income</option>
               <option value="expense">Expense</option>
               <option value="transfer">Transfer</option>
+              <option value="refund">Card refund</option>
               {(
                 ['loan_lent', 'loan_borrowed', 'loan_repayment_in', 'loan_repayment_out'] as const
               ).map((type) => (
@@ -193,7 +227,11 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
           <ErrorState error={transactions.error} />
         ) : transactions.data.data.length ? (
           <>
-            <div className="table-scroll">
+            <div
+              className={
+                selectedAccount?.card ? 'table-scroll credit-transactions' : 'table-scroll'
+              }
+            >
               <table>
                 <thead>
                   <tr>
@@ -212,6 +250,8 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                 <tbody>
                   {transactions.data.data.map((t) => {
                     const a = data.accounts.find((a) => a.id === t.account_id),
+                      destination = data.accounts.find((a) => a.id === t.to_account_id),
+                      category = data.categories.find((c) => c.id === t.category_id),
                       linked =
                         !!t.personal_loan_id ||
                         data.loan_payments.some((p) => p.transaction_id === t.id),
@@ -233,7 +273,14 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                             aria-label={`View transaction: ${t.note || t.type}`}
                             onClick={() => setDetails(t)}
                           >
-                            <strong>{t.note || t.type}</strong>
+                            <strong>
+                              {t.note ||
+                                (selectedAccount?.card
+                                  ? t.type === 'expense'
+                                    ? 'Purchase'
+                                    : transactionLabels[t.type]
+                                  : t.type)}
+                            </strong>
                           </button>
                           <div className="tag-list">
                             {t.tags.map((tag) => (
@@ -262,20 +309,21 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                         </td>
                         <td>
                           <span className={`badge ${t.type}`}>
-                            {t.type === 'transfer' && scopedAccountId
-                              ? incoming
-                                ? 'Transfer in'
-                                : 'Transfer out'
-                              : (data.categories.find((c) => c.id === t.category_id)?.name ??
-                                transactionLabels[t.type])}
+                            {t.type === 'refund'
+                              ? 'Refund · ' + category?.name
+                              : destination?.card
+                                ? 'Card payment'
+                                : t.type === 'transfer' && scopedAccountId
+                                  ? incoming
+                                    ? 'Transfer in'
+                                    : 'Transfer out'
+                                  : (category?.name ?? transactionLabels[t.type])}
                           </span>
                         </td>
                         <td>
                           {a?.name}
                           {t.to_account_id && (
-                            <small className="block muted">
-                              → {data.accounts.find((a) => a.id === t.to_account_id)?.name}
-                            </small>
+                            <small className="block muted">→ {destination?.name}</small>
                           )}
                         </td>
                         <td className={`align-right amount-cell ${positive ? 'positive' : ''}`}>
@@ -298,14 +346,16 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                             destination: scopedAccountId ? null : t.to_balance_after,
                           },
                         ].map((balance) => (
-                          <td className="align-right balance-cell" key={balance.key}>
+                          <td
+                            className="align-right balance-cell"
+                            data-balance={balance.key}
+                            key={balance.key}
+                          >
                             <span className="sr-only">{selectedAccount?.name ?? a?.name}: </span>
                             <Money value={balance.amount} currency={a?.currency} />
                             {balance.destination !== null && (
                               <small className="block muted">
-                                <span className="sr-only">
-                                  {data.accounts.find((a) => a.id === t.to_account_id)?.name}:{' '}
-                                </span>
+                                <span className="sr-only">{destination?.name}: </span>
                                 <Money value={balance.destination} currency={a?.currency} />
                               </small>
                             )}

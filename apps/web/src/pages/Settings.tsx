@@ -411,22 +411,32 @@ function CsvImport({
       const result = rows.slice(1).map((row, i) => {
         const get = (k: string) => row[Number(mapping[k])] ?? '',
           type = get('type').toLowerCase(),
-          findAccount = (v: string) =>
-            data.accounts.find((a) => a.id === v || a.name.toLowerCase() === v.toLowerCase())?.id;
+          findAccount = (v: string) => {
+            const byId = data.accounts.find((a) => a.id === v);
+            if (byId) return byId.id;
+            const matches = data.accounts.filter((a) => a.name.toLowerCase() === v.toLowerCase());
+            if (matches.length > 1)
+              throw new Error(
+                `Row ${i + 2} matches multiple accounts. Use the account ID in the CSV.`,
+              );
+            return matches[0]?.id;
+          };
+        const source = findAccount(get('account')) ?? get('account');
+        const destination =
+          type === 'transfer' ? (findAccount(get('to_account')) ?? get('to_account')) : null;
         try {
           const transaction = transactionInput.parse({
             date: get('date'),
             type,
             amount: toMinor(get('amount')),
-            account_id: findAccount(get('account')) ?? get('account'),
-            to_account_id:
-              type === 'transfer' ? (findAccount(get('to_account')) ?? get('to_account')) : null,
+            account_id: source,
+            to_account_id: destination,
             category_id:
               type === 'transfer'
                 ? null
                 : (data.categories.find(
                     (c) =>
-                      c.type === type &&
+                      c.type === (type === 'refund' ? 'expense' : type) &&
                       (c.id === get('category') ||
                         c.name.toLowerCase() === get('category').toLowerCase()),
                   )?.id ?? get('category')),
@@ -469,8 +479,8 @@ function CsvImport({
     >
       <p className="hint">
         {rows.length - 1} rows. Amounts are decimal currency (e.g. 125.50), dates are YYYY-MM-DD,
-        and type is income, expense, or transfer. Accounts and categories must already exist. CSV
-        import adds rows; it does not deduplicate.
+        and type is income, expense, refund or transfer. Card refunds use expense categories.
+        Accounts and categories must already exist. CSV import adds rows; it does not deduplicate.
       </p>
       <div className="form-grid">
         {keys.map((k) => (

@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   ArrowLeftRight,
   WalletCards,
+  CreditCard,
   Landmark,
   Sprout,
   Flag,
@@ -32,6 +33,7 @@ import { TransactionDialog } from './components/forms';
 import { Dashboard } from './pages/Dashboard';
 import { Transactions } from './pages/Transactions';
 import { Accounts, Loans, LoanDetail } from './pages/Accounts';
+import { CreditCards } from './pages/CreditCards';
 import { AccountDetail } from './pages/AccountDetail';
 import { Investments, InvestmentDetail } from './pages/Investments';
 import { Goals, Budgets } from './pages/Planning';
@@ -62,6 +64,7 @@ const nav = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
   { to: '/accounts', label: 'Accounts', icon: WalletCards },
+  { to: '/cards', label: 'Credit cards', icon: CreditCard },
   { to: '/loans', label: 'Loans', icon: Landmark },
   { to: '/investments', label: 'Investments', icon: Sprout },
   { to: '/goals', label: 'Savings goals', icon: Flag },
@@ -526,7 +529,7 @@ function WorkspaceApp({
         </div>
         <span className="nav-label">YOUR FINANCES</span>
         <nav aria-label="Main navigation">
-          {nav.slice(0, 4).map((n) => (
+          {nav.slice(0, 5).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}>
               <n.icon size={19} strokeWidth={1.7} />
               {n.label}
@@ -541,7 +544,7 @@ function WorkspaceApp({
               </span>
             )}
           </NavLink>
-          {nav.slice(4, 5).map((n) => (
+          {nav.slice(5, 6).map((n) => (
             <NavLink key={n.to} to={n.to}>
               <n.icon size={19} strokeWidth={1.7} />
               {n.label}
@@ -562,7 +565,7 @@ function WorkspaceApp({
           </NavLink>
 
           <span className="nav-label spaced">A LITTLE PLANNING</span>
-          {nav.slice(5, 8).map((n) => (
+          {nav.slice(6, 9).map((n) => (
             <NavLink key={n.to} to={n.to}>
               <n.icon size={19} strokeWidth={1.7} />
               {n.label}
@@ -681,6 +684,8 @@ function WorkspaceApp({
                   <Route path="/transactions" element={<Transactions />} />
                   <Route path="/accounts" element={<Accounts />} />
                   <Route path="/accounts/:id" element={<AccountDetail />} />
+                  <Route path="/cards" element={<CreditCards />} />
+                  <Route path="/cards/:id" element={<AccountDetail cardPage />} />
                   <Route path="/loans" element={<Loans />} />
                   <Route path="/loans/:id" element={<LoanDetail />} />
                   <Route path="/connections" element={<Connections />} />

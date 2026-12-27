@@ -29,6 +29,7 @@ it('preserves the legacy owner, financial records and sessions while enabling em
       '0005_tag_search.sql',
       '0006_connections_personal_loans.sql',
       '0007_private_loans.sql',
+      '0008_credit_cards.sql',
     ]);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({

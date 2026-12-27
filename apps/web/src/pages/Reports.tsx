@@ -27,6 +27,12 @@ export function Reports() {
           `/reports?${query}`,
         ),
     });
+  // Match the pie chart when one category has more refunds than charges.
+  const spending =
+    report.data?.categories.reduce(
+      (sum, c) => (c.type === 'expense' && c.amount > 0 ? sum + c.amount : sum),
+      0,
+    ) ?? 0;
   return (
     <>
       <PageHeading
@@ -92,7 +98,10 @@ export function Reports() {
             />
           </label>
         )}
-        <span className="muted small">Transfers and personal loan principal excluded</span>
+        <span className="muted small">
+          Expenses include card purchases less refunds. Transfers and personal loan principal
+          excluded.
+        </span>
       </div>
       {error && (
         <p className="form-error" role="alert">
@@ -156,13 +165,17 @@ export function Reports() {
                     <tr>
                       <th>Category</th>
                       <th>Type</th>
-                      <th>Share of type total</th>
+                      <th>
+                        {spending > report.data.expense
+                          ? 'Share of positive amounts by type'
+                          : 'Share of type total'}
+                      </th>
                       <th className="align-right">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.data.categories
-                      .filter((c) => c.amount > 0)
+                      .filter((c) => c.amount !== 0)
                       .sort((a, b) => b.amount - a.amount)
                       .map((c) => (
                         <tr key={c.id}>
@@ -173,16 +186,18 @@ export function Reports() {
                             <span className={`badge ${c.type}`}>{c.type}</span>
                           </td>
                           <td>
-                            <Progress
-                              value={
-                                (c.amount /
-                                  (c.type === 'income'
-                                    ? report.data.income
-                                    : report.data.expense)) *
-                                100
-                              }
-                              label={`${c.name} share`}
-                            />
+                            {c.amount > 0 ? (
+                              <Progress
+                                value={
+                                  (c.amount /
+                                    (c.type === 'income' ? report.data.income : spending)) *
+                                  100
+                                }
+                                label={`${c.name} share`}
+                              />
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="align-right amount-cell">
                             <Money value={c.amount} />

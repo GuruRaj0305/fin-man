@@ -101,12 +101,18 @@ export function transactionBalanceHistory(
   });
 }
 export function isIncoming(type: Transaction['type']) {
-  return type === 'income' || type === 'loan_borrowed' || type === 'loan_repayment_in';
+  return (
+    type === 'refund' ||
+    type === 'income' ||
+    type === 'loan_borrowed' ||
+    type === 'loan_repayment_in'
+  );
 }
 export const transactionLabels: Record<Transaction['type'], string> = {
   income: 'Income',
   expense: 'Expense',
   transfer: 'Transfer',
+  refund: 'Card refund',
   loan_lent: 'Money lent',
   loan_borrowed: 'Money borrowed',
   loan_repayment_in: 'Repayment received',
