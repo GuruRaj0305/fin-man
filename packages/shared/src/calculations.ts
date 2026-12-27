@@ -1,4 +1,11 @@
-import type { Account, Transaction, TransactionWithBalances, Entry, Payment } from './schemas';
+import type {
+  Account,
+  Transaction,
+  TransactionWithBalances,
+  Entry,
+  Payment,
+  PrivateLoanRecord,
+} from './schemas';
 import { MAX_MONEY } from './schemas';
 
 /** Parse decimal currency text exactly; never multiply floating-point currency. */
@@ -30,7 +37,7 @@ export function accountBalance(
 ): number {
   let n = BigInt(account.opening_balance);
   for (const t of transactions) {
-    if (t.account_id === account.id) n += BigInt(t.amount) * (t.type === 'income' ? 1n : -1n);
+    if (t.account_id === account.id) n += BigInt(t.amount) * (isIncoming(t.type) ? 1n : -1n);
     if (t.type === 'transfer' && t.to_account_id === account.id) n += BigInt(t.amount);
   }
   return safeBalance(n);
@@ -45,6 +52,7 @@ function safeBalance(value: bigint): number {
 export function transactionBalanceHistory(
   accounts: readonly Pick<Account, 'id' | 'opening_balance'>[],
   transactions: readonly Transaction[],
+  asOf = '9999-12-31',
 ): TransactionWithBalances[] {
   const balances = new Map(
     accounts.map((account) => [account.id, BigInt(account.opening_balance)]),
@@ -59,10 +67,18 @@ export function transactionBalanceHistory(
         a.transaction.id.localeCompare(b.transaction.id),
     );
   return ordered.map(({ transaction: t }) => {
+    if (t.date > asOf)
+      return {
+        ...t,
+        balance_before: null,
+        balance_after: null,
+        to_balance_before: null,
+        to_balance_after: null,
+      };
     const before = balances.get(t.account_id);
     if (before === undefined) throw new Error('Transaction account is missing');
     const delta = BigInt(t.amount),
-      after = before + (t.type === 'income' ? delta : -delta);
+      after = before + (isIncoming(t.type) ? delta : -delta);
     balances.set(t.account_id, after);
     let toBefore: bigint | null = null,
       toAfter: bigint | null = null;
@@ -83,6 +99,39 @@ export function transactionBalanceHistory(
       to_balance_after: toAfter === null ? null : safeBalance(toAfter),
     };
   });
+}
+export function isIncoming(type: Transaction['type']) {
+  return type === 'income' || type === 'loan_borrowed' || type === 'loan_repayment_in';
+}
+export const transactionLabels: Record<Transaction['type'], string> = {
+  income: 'Income',
+  expense: 'Expense',
+  transfer: 'Transfer',
+  loan_lent: 'Money lent',
+  loan_borrowed: 'Money borrowed',
+  loan_repayment_in: 'Repayment received',
+  loan_repayment_out: 'Repayment sent',
+};
+export function personalLoanTotals(
+  transactions: readonly Transaction[],
+  asOf = '9999-12-31',
+  privateLoans: readonly PrivateLoanRecord[] = [],
+) {
+  let lent = 0n,
+    borrowed = 0n;
+  for (const t of transactions) {
+    if (t.date > asOf) continue;
+    if (t.type === 'loan_lent') lent += BigInt(t.amount);
+    if (t.type === 'loan_repayment_in') lent -= BigInt(t.amount);
+    if (t.type === 'loan_borrowed') borrowed += BigInt(t.amount);
+    if (t.type === 'loan_repayment_out') borrowed -= BigInt(t.amount);
+  }
+  for (const loan of privateLoans) {
+    if (loan.funding !== 'opening' || loan.status !== 'accepted' || loan.date > asOf) continue;
+    if (loan.direction === 'lend') lent += BigInt(loan.amount);
+    else borrowed += BigInt(loan.amount);
+  }
+  return { lent: safeBalance(lent), borrowed: safeBalance(borrowed) };
 }
 function roundDiv(n: bigint, d: bigint): bigint {
   return (n + d / 2n) / d;
@@ -243,7 +292,17 @@ export function goalProgress(target: number, saved: number, targetDate: string, 
     overdue: targetDate < today && remaining > 0,
   };
 }
-export function localDate(date = new Date()): string {
+export function localDate(date = new Date(), timeZone?: string): string {
+  if (timeZone) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const value = (type: string) => parts.find((part) => part.type === type)!.value;
+    return `${value('year')}-${value('month')}-${value('day')}`;
+  }
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 export function escapeCsv(v: string | number): string {

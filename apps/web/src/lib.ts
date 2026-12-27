@@ -15,6 +15,7 @@ import {
 } from '@folio/shared';
 
 const base = import.meta.env.VITE_API_BASE ?? '/api/v1';
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 if (!base.startsWith('/') || base.startsWith('//'))
   throw new Error('VITE_API_BASE must be a same-origin path');
 export class ApiError extends Error {
@@ -37,8 +38,12 @@ export async function api<T>(
     method,
     signal,
     credentials: 'same-origin',
-    headers:
-      method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' },
+    headers: {
+      'X-Finance-Timezone': timeZone,
+      ...(method === 'GET'
+        ? {}
+        : { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' }),
+    },
     ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
   });
   if (!response.ok) {
@@ -72,6 +77,11 @@ export function useSave() {
       await qc.invalidateQueries({ queryKey: ['transactions'] });
       await qc.invalidateQueries({ queryKey: ['tags'] });
       await qc.invalidateQueries({ queryKey: ['reports'] });
+      await qc.invalidateQueries({ queryKey: ['connections'] });
+      await qc.invalidateQueries({ queryKey: ['person-search'] });
+      await qc.invalidateQueries({ queryKey: ['personal-loans'] });
+      await qc.invalidateQueries({ queryKey: ['personal-loan'] });
+      await qc.invalidateQueries({ queryKey: ['social-activity'] });
     },
   });
 }
@@ -106,6 +116,8 @@ export type Overview = {
   expense: number;
   savings_rate: number;
   loan_outstanding: number;
+  personal_lent: number;
+  personal_borrowed: number;
   investment_profit: number;
   investment_return: number | null;
   total_invested: number;
@@ -139,7 +151,10 @@ export function useOverview(month: string, userId: number) {
   });
 }
 export async function download(path: string, filename: string) {
-  const response = await fetch(`${base}${path}`, { credentials: 'same-origin' });
+  const response = await fetch(`${base}${path}`, {
+    credentials: 'same-origin',
+    headers: { 'X-Finance-Timezone': timeZone },
+  });
   if (!response.ok) throw new Error('Export failed. Please sign in and try again.');
   const url = URL.createObjectURL(await response.blob()),
     a = document.createElement('a');

@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useId,
   isValidElement,
   cloneElement,
   type ReactElement,
@@ -14,9 +15,9 @@ import { formatMoney, decimalMoney, toMinor } from '@folio/shared';
 import { useSave } from '../lib';
 import { useCurrency, currencySymbol } from '../currency';
 
-export function Money({ value, currency }: { value: number; currency?: string }) {
+export function Money({ value, currency }: { value: number | null; currency?: string }) {
   const workspaceCurrency = useCurrency();
-  return <>{formatMoney(value, currency ?? workspaceCurrency)}</>;
+  return <>{value === null ? '—' : formatMoney(value, currency ?? workspaceCurrency)}</>;
 }
 export function Empty({
   title = 'A fresh start',
@@ -117,20 +118,38 @@ export function Field({
   label,
   children,
   hint,
+  error,
 }: {
   label: string;
   children: ReactNode;
   hint?: string;
+  error?: string;
 }) {
+  const errorId = useId();
   return (
     <label className="field">
       <span>{label}</span>
       {isValidElement(children) &&
       typeof children.type === 'string' &&
       ['input', 'select', 'textarea'].includes(children.type)
-        ? cloneElement(children as ReactElement<{ 'aria-label'?: string }>, { 'aria-label': label })
+        ? cloneElement(
+            children as ReactElement<{
+              'aria-label'?: string;
+              'aria-invalid'?: boolean;
+              'aria-describedby'?: string;
+            }>,
+            {
+              'aria-label': label,
+              ...(error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {}),
+            },
+          )
         : children}
       {hint && <small>{hint}</small>}
+      {error && (
+        <p id={errorId} className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </label>
   );
 }
@@ -179,6 +198,7 @@ export function Dialog({
   onClose,
   onSubmit,
   submit = 'Save changes',
+  submitVariant = 'primary',
   wide = false,
   showCancel = true,
   submitDisabled = false,
@@ -188,6 +208,7 @@ export function Dialog({
   onClose: () => void;
   onSubmit: (f: FormData) => Promise<unknown>;
   submit?: string;
+  submitVariant?: 'primary' | 'danger';
   wide?: boolean;
   showCancel?: boolean;
   submitDisabled?: boolean;
@@ -218,9 +239,12 @@ export function Dialog({
     <dialog
       ref={ref}
       className={wide ? 'wide' : ''}
-      onCancel={onClose}
+      onCancel={(event) => {
+        if (pending) event.preventDefault();
+        else onClose();
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!pending && e.target === e.currentTarget) onClose();
       }}
       aria-labelledby="dialog-title"
     >
@@ -247,7 +271,7 @@ export function Dialog({
             </button>
           )}
           <button
-            className="btn primary"
+            className={`btn ${submitVariant}`}
             type="submit"
             disabled={pending || submitDisabled || !navigator.onLine}
           >
@@ -290,6 +314,7 @@ export function DeleteButton({
         <Dialog
           title="Delete this record?"
           submit="Delete permanently"
+          submitVariant="danger"
           submitDisabled={!!disabledReason}
           onClose={() => setOpen(false)}
           onSubmit={async () => {

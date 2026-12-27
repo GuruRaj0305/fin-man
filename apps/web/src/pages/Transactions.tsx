@@ -1,7 +1,13 @@
 import { useDeferredValue, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Download, Eye, Pencil, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { Page, Transaction, TransactionWithBalances } from '@folio/shared';
+import {
+  isIncoming,
+  transactionLabels,
+  type Page,
+  type Transaction,
+  type TransactionWithBalances,
+} from '@folio/shared';
 import { useWorkspace } from '../App';
 import { api, download, displayDate } from '../lib';
 import {
@@ -166,6 +172,13 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
               <option value="income">Income</option>
               <option value="expense">Expense</option>
               <option value="transfer">Transfer</option>
+              {(
+                ['loan_lent', 'loan_borrowed', 'loan_repayment_in', 'loan_repayment_out'] as const
+              ).map((type) => (
+                <option key={type} value={type}>
+                  {transactionLabels[type]}
+                </option>
+              ))}
             </select>
           </label>
         </div>
@@ -199,12 +212,14 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                 <tbody>
                   {transactions.data.data.map((t) => {
                     const a = data.accounts.find((a) => a.id === t.account_id),
-                      linked = data.loan_payments.some((p) => p.transaction_id === t.id),
+                      linked =
+                        !!t.personal_loan_id ||
+                        data.loan_payments.some((p) => p.transaction_id === t.id),
                       incoming =
                         !!scopedAccountId &&
                         t.type === 'transfer' &&
                         t.to_account_id === scopedAccountId,
-                      positive = t.type === 'income' || incoming,
+                      positive = isIncoming(t.type) || incoming,
                       before = incoming
                         ? (t.to_balance_before ?? t.balance_before)
                         : t.balance_before,
@@ -226,7 +241,23 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                                 {tag}
                               </span>
                             ))}
-                            {linked && <span className="tag">Loan payment</span>}
+                            {linked && (
+                              <span className="tag">
+                                {t.personal_loan_id
+                                  ? t.loan_mode === 'private'
+                                    ? 'Private loan record'
+                                    : 'Shared personal loan'
+                                  : 'Loan payment'}
+                              </span>
+                            )}
+                            {t.balance_after === null && (
+                              <span
+                                className="tag"
+                                title="Excluded from current balances and reports. Correct the date if this transaction has already happened."
+                              >
+                                Future date · excluded
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td>
@@ -236,7 +267,7 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                                 ? 'Transfer in'
                                 : 'Transfer out'
                               : (data.categories.find((c) => c.id === t.category_id)?.name ??
-                                'Transfer')}
+                                transactionLabels[t.type])}
                           </span>
                         </td>
                         <td>
@@ -248,7 +279,11 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                           )}
                         </td>
                         <td className={`align-right amount-cell ${positive ? 'positive' : ''}`}>
-                          {positive ? '+' : t.type === 'expense' || scopedAccountId ? '−' : ''}
+                          {positive
+                            ? '+'
+                            : t.type === 'expense' || t.personal_loan_id || scopedAccountId
+                              ? '−'
+                              : ''}
                           <Money value={t.amount} currency={a?.currency} />
                         </td>
                         {[
@@ -296,7 +331,9 @@ export function TransactionList({ accountId: scopedAccountId }: { accountId?: st
                                 <Pencil size={15} />
                               </button>
                             )}
-                            <DeleteButton path={`/transactions/${t.id}`} iconOnly />
+                            {!t.personal_loan_id && (
+                              <DeleteButton path={`/transactions/${t.id}`} iconOnly />
+                            )}
                           </div>
                         </td>
                       </tr>

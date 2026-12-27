@@ -7,6 +7,7 @@ import {
   parseCsv,
   toMinor,
   transactionInput,
+  EXPENSE_DATE_ERROR,
   type Category,
   type Backup,
   type Transaction,
@@ -110,7 +111,8 @@ export function SettingsPage() {
             </Field>
             <p className="hint">
               Applies to all accounts, transactions, loans, investments, goals and budgets. Existing
-              amounts stay the same; no exchange-rate conversion is applied.
+              amounts stay the same; no exchange-rate conversion is applied. Recorded loan history
+              and pending shared loan requests lock the currency so balances remain consistent.
             </p>
             <button className="btn secondary" disabled={save.isPending || !navigator.onLine}>
               {save.isPending ? 'Saving…' : 'Apply currency'}
@@ -212,7 +214,8 @@ export function SettingsPage() {
         <div className="backup-note">
           Backups are unencrypted and contain financial data. Store them privately. JSON imports
           support files up to 20 MB; CSV imports support 500 rows at a time. Merge matches record
-          IDs and overwrites matching records.
+          IDs and overwrites matching ordinary records. Loan payment histories are preserved;
+          imports append missing private loan events and retain newer events.
         </div>
       </section>
       <section className="panel">
@@ -323,6 +326,7 @@ export function SettingsPage() {
         <Dialog
           title="Review your import"
           submit={mode === 'replace' ? 'Replace my finance data' : 'Merge finance data'}
+          submitVariant={mode === 'replace' ? 'danger' : 'primary'}
           onClose={() => setBackup(null)}
           onSubmit={async () => {
             if (confirmation !== mode.toUpperCase())
@@ -348,17 +352,19 @@ export function SettingsPage() {
               }}
             >
               <option value="merge">Merge · overwrite matching IDs, keep other records</option>
-              <option value="replace">Replace · delete all existing finance data first</option>
+              <option value="replace">Replace · replace private finance records</option>
             </select>
           </Field>
           <p className="hint">
             Replace restores the backup’s currency. Merge uses your current workspace currency.
-            Imported amounts are kept unchanged.
+            Imported amounts are kept unchanged. Shared loans remain on their original server.
+            Private loan records can be restored, but existing payment history is preserved and
+            changed loan terms are rejected. Keep accounts referenced by any loan in the backup.
           </p>
           <p className={mode === 'replace' ? 'form-error' : 'hint'}>
             {mode === 'replace'
-              ? 'This permanently replaces all existing financial records. Export a backup before continuing.'
-              : 'Records with the same ID will be overwritten. References and loan allocations must remain consistent.'}
+              ? 'This replaces ordinary financial records. Existing private and shared loan histories are preserved. Export a backup before continuing.'
+              : 'Matching ordinary records are overwritten. Loan histories only gain missing events; existing terms and newer payments are preserved.'}
           </p>
           <Field label={`Type ${mode.toUpperCase()} to confirm`}>
             <input
@@ -408,7 +414,7 @@ function CsvImport({
           findAccount = (v: string) =>
             data.accounts.find((a) => a.id === v || a.name.toLowerCase() === v.toLowerCase())?.id;
         try {
-          return transactionInput.parse({
+          const transaction = transactionInput.parse({
             date: get('date'),
             type,
             amount: toMinor(get('amount')),
@@ -427,7 +433,12 @@ function CsvImport({
             note: get('note'),
             tags: get('tags').split('|').filter(Boolean),
           });
-        } catch {
+          if (transaction.type === 'expense' && transaction.date > today())
+            throw new Error(EXPENSE_DATE_ERROR);
+          return transaction;
+        } catch (error) {
+          if (error instanceof Error && error.message === EXPENSE_DATE_ERROR)
+            throw new Error(`Row ${i + 2}: ${EXPENSE_DATE_ERROR}`);
           throw new Error(
             `Row ${i + 2}: check date, type, decimal amount, account, and category. Use account/category names or IDs.`,
           );

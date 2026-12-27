@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import app from '../src/index';
+import { request } from './http';
 
 export const testSecret = 'multi-user-test-secret-at-least-thirty-two-characters';
 export const ownerCredentials = {
@@ -13,14 +13,14 @@ export const memberCredentials = {
   password: 'a private member password',
 };
 
-export function client(db: D1Database, initialCookie = '') {
+export function client(db: D1Database, initialCookie = '', timeZone = 'UTC') {
   let cookie = initialCookie;
   return {
     get cookie() {
       return cookie;
     },
     async request(path: string, method = 'GET', body?: unknown) {
-      const response = await app.request(
+      const response = await request(
         `http://localhost/api/v1${path}`,
         {
           method,
@@ -29,6 +29,7 @@ export function client(db: D1Database, initialCookie = '') {
             Origin: 'http://localhost:5173',
             'Content-Type': 'application/json',
             'X-Finance-Client': 'web',
+            'X-Finance-Timezone': timeZone,
           },
           ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
         },

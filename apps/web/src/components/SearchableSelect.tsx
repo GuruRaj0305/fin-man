@@ -15,6 +15,7 @@ export function SearchableSelect({
   refreshLabel,
   onRefresh,
   refreshing,
+  error,
 }: {
   label: string;
   name: string;
@@ -27,9 +28,11 @@ export function SearchableSelect({
   refreshLabel: string;
   onRefresh: () => void;
   refreshing: boolean;
+  error?: string;
 }) {
   const id = useId(),
     listId = `${id}-choices`,
+    errorId = `${id}-error`,
     input = useRef<HTMLInputElement>(null),
     [query, setQuery] = useState(''),
     [open, setOpen] = useState(false),
@@ -90,6 +93,8 @@ export function SearchableSelect({
           aria-expanded={open}
           aria-controls={listId}
           aria-activedescendant={activeId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           autoComplete="off"
           required={required && !selectedValue}
           placeholder={selected?.label ?? `Search ${label.toLowerCase()}`}
@@ -164,25 +169,30 @@ export function SearchableSelect({
             <ChevronDown size={15} aria-hidden="true" />
           </button>
         )}
+        {open && (
+          <ul id={listId} role="listbox" aria-label={label} className="searchable-select-options">
+            {matches.map((option, index) => (
+              <li
+                key={option.value}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={option.value === selected?.value}
+                className={index === active ? 'is-highlighted' : undefined}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+              >
+                <span>{option.label}</span>
+                {option.value === selected?.value && <Check size={14} aria-hidden="true" />}
+              </li>
+            ))}
+            {!matches.length && <li className="searchable-select-empty">No matches</li>}
+          </ul>
+        )}
       </div>
-      {open && (
-        <ul id={listId} role="listbox" aria-label={label} className="searchable-select-options">
-          {matches.map((option, index) => (
-            <li
-              key={option.value}
-              id={`${listId}-${index}`}
-              role="option"
-              aria-selected={option.value === selected?.value}
-              className={index === active ? 'is-highlighted' : undefined}
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => choose(option)}
-            >
-              <span>{option.label}</span>
-              {option.value === selected?.value && <Check size={14} aria-hidden="true" />}
-            </li>
-          ))}
-          {!matches.length && <li className="searchable-select-empty">No matches</li>}
-        </ul>
+      {error && (
+        <p id={errorId} className="form-error">
+          {error}
+        </p>
       )}
     </div>
   );

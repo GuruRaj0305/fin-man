@@ -23,6 +23,32 @@ function transaction(id: string, extra: Partial<Transaction> = {}): Transaction 
 }
 
 describe('transaction account balance history', () => {
+  it('returns no posted balances for future entries and includes a transaction on its date', () => {
+    const entries = [
+      transaction('today'),
+      transaction('tomorrow', { date: '2026-11-02', amount: 5000 }),
+      transaction('future-transfer', {
+        date: '2026-11-03',
+        type: 'transfer',
+        to_account_id: 'wallet',
+        category_id: null,
+      }),
+    ];
+    const rows = transactionBalanceHistory(accounts, entries, '2026-11-01');
+    expect(rows[0]).toMatchObject({ balance_before: 50000, balance_after: 20000 });
+    for (const row of rows.slice(1))
+      expect(row).toMatchObject({
+        balance_before: null,
+        balance_after: null,
+        to_balance_before: null,
+        to_balance_after: null,
+      });
+    expect(transactionBalanceHistory(accounts, entries, '2026-11-02')[1]).toMatchObject({
+      balance_before: 20000,
+      balance_after: 15000,
+    });
+    expect(entries[1]).not.toHaveProperty('balance_after');
+  });
   it('shows 500 before and 200 after spending 300', () => {
     expect(transactionBalanceHistory(accounts, [transaction('expense')])[0]).toMatchObject({
       balance_before: 50000,

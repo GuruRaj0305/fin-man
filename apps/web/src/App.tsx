@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type FormEvent } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { NavLink, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRegisterSW } from 'virtual:pwa-register/react';
@@ -38,6 +38,8 @@ import { Goals, Budgets } from './pages/Planning';
 import { Reports } from './pages/Reports';
 import { SettingsPage } from './pages/Settings';
 import { AdminUsers } from './pages/AdminUsers';
+import { Connections } from './pages/Connections';
+import { PersonalLoans, PersonalLoanDetail } from './pages/PersonalLoans';
 import { CurrencyContext } from './currency';
 
 type Workspace = {
@@ -433,6 +435,34 @@ function WorkspaceApp({
     [install, setInstall] = useState<Event | null>(null);
   const location = useLocation(),
     qc = useQueryClient();
+  const activity = useQuery({
+    queryKey: ['social-activity', user.id],
+    queryFn: () =>
+      api<{ version: number; connections: number; loans: number; today: string }>(
+        '/social/activity',
+      ),
+    refetchInterval: 10000,
+  });
+  const revision = useRef<string | null>(null);
+  useEffect(() => {
+    const version = activity.data?.version;
+    if (version === undefined) return;
+    const signature = `${activity.data?.today}:${version}`;
+    if (revision.current !== null && revision.current !== signature) {
+      for (const key of [
+        'connections',
+        'personal-loans',
+        'personal-loan',
+        'snapshot',
+        'overview',
+        'account-details',
+        'transactions',
+        'reports',
+      ])
+        void qc.invalidateQueries({ queryKey: [key] });
+    }
+    revision.current = signature;
+  }, [activity.data?.version, activity.data?.today, qc]);
   useEffect(() => {
     setDrawer(false);
     window.scrollTo(0, 0);
@@ -458,7 +488,14 @@ function WorkspaceApp({
   };
   const name =
     nav.find((n) => (n.to === '/' ? location.pathname === '/' : location.pathname.startsWith(n.to)))
-      ?.label ?? (location.pathname === '/admin/users' ? 'Admin monitor' : 'Overview');
+      ?.label ??
+    (location.pathname.startsWith('/personal-loans')
+      ? 'Lent & borrowed'
+      : location.pathname === '/connections'
+        ? 'Connections'
+        : location.pathname === '/admin/users'
+          ? 'Admin monitor'
+          : 'Overview');
   return (
     <div className="app-layout">
       {drawer && (
@@ -489,12 +526,41 @@ function WorkspaceApp({
         </div>
         <span className="nav-label">YOUR FINANCES</span>
         <nav aria-label="Main navigation">
-          {nav.slice(0, 5).map((n) => (
+          {nav.slice(0, 4).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}>
               <n.icon size={19} strokeWidth={1.7} />
               {n.label}
             </NavLink>
           ))}
+          <NavLink to="/personal-loans">
+            <Landmark size={19} />
+            <span>Lent & borrowed</span>
+            {!!activity.data?.loans && (
+              <span className="nav-count" aria-label={`${activity.data.loans} loan requests`}>
+                {activity.data.loans}
+              </span>
+            )}
+          </NavLink>
+          {nav.slice(4, 5).map((n) => (
+            <NavLink key={n.to} to={n.to}>
+              <n.icon size={19} strokeWidth={1.7} />
+              {n.label}
+            </NavLink>
+          ))}
+          <span className="nav-label spaced">YOUR PEOPLE</span>
+          <NavLink to="/connections">
+            <Users size={19} />
+            <span>Connections</span>
+            {!!activity.data?.connections && (
+              <span
+                className="nav-count"
+                aria-label={`${activity.data.connections} connection requests`}
+              >
+                {activity.data.connections}
+              </span>
+            )}
+          </NavLink>
+
           <span className="nav-label spaced">A LITTLE PLANNING</span>
           {nav.slice(5, 8).map((n) => (
             <NavLink key={n.to} to={n.to}>
@@ -617,6 +683,10 @@ function WorkspaceApp({
                   <Route path="/accounts/:id" element={<AccountDetail />} />
                   <Route path="/loans" element={<Loans />} />
                   <Route path="/loans/:id" element={<LoanDetail />} />
+                  <Route path="/connections" element={<Connections />} />
+                  <Route path="/personal-loans" element={<PersonalLoans />} />
+                  <Route path="/personal-loans/:mode/:id" element={<PersonalLoanDetail />} />
+                  <Route path="/personal-loans/:id" element={<PersonalLoanDetail />} />
                   <Route path="/investments" element={<Investments />} />
                   <Route path="/investments/:id" element={<InvestmentDetail />} />
                   <Route path="/goals" element={<Goals />} />

@@ -12,10 +12,12 @@ import {
   ArchiveRestore,
   Eye,
 } from 'lucide-react';
-import { accountBalance, monthlyInterest, type Account } from '@folio/shared';
+import { accountBalance, monthlyInterest, EXPENSE_DATE_ERROR, type Account } from '@folio/shared';
+import { LoanNavigation } from './PersonalLoans';
 import { useWorkspace } from '../App';
 import { useSave, displayDate, today, percent } from '../lib';
 import { AccountDialog, archiveAccount } from '../components/forms';
+import { AccountPicker } from '../components/AccountPicker';
 import {
   PageHeading,
   AddButton,
@@ -39,6 +41,7 @@ export function Accounts() {
     [error, setError] = useState(''),
     save = useSave();
   const accounts = data.accounts.filter((a) => a.type !== 'loan' && (showArchived || !a.archived)),
+    recorded = data.transactions.filter((t) => t.date <= today()),
     creating = searchParams.get('new') === '1';
   const deletionReasons = useMemo(() => {
     const reasons = new Map<string, string>();
@@ -107,7 +110,7 @@ export function Accounts() {
                 </Link>
               </h2>
               <div className="account-balance">
-                <Money value={accountBalance(a, data.transactions)} currency={a.currency} />
+                <Money value={accountBalance(a, recorded)} currency={a.currency} />
               </div>
               <p className="muted small">
                 Opening balance <Money value={a.opening_balance} currency={a.currency} />
@@ -195,15 +198,18 @@ export function Accounts() {
 }
 export function Loans() {
   const { current: view } = useWorkspace(),
-    [add, setAdd] = useState(false);
+    [params, setParams] = useSearchParams(),
+    [add, setAdd] = useState(false),
+    creating = params.get('new') === '1';
   return (
     <>
       <PageHeading
         eyebrow="ONE PAYMENT AT A TIME"
-        title="A little closer to debt-free."
-        description="Know what you owe, and see how far you’ve come."
+        title="Bank & lender loans"
+        description="Track loans from banks, credit unions, businesses or other lenders with interest and EMI schedules."
         action={<AddButton onClick={() => setAdd(true)}>Add loan</AddButton>}
       />
+      <LoanNavigation />
       {view.loans.length ? (
         <div className="card-grid">
           {view.loans.map((l) => (
@@ -219,7 +225,7 @@ export function Loans() {
                 <ArrowUpRight size={18} />
               </Link>
               <p className="muted">
-                {l.loan.lender || 'Personal loan'} · {percent(l.loan.rate_bps! / 100)} p.a.
+                {l.loan.lender || 'Lender loan'} · {percent(l.loan.rate_bps! / 100)} p.a.
               </p>
               <div className="account-balance">
                 <Money value={l.outstanding} currency={l.loan.currency} />
@@ -255,7 +261,28 @@ export function Loans() {
           </Empty>
         </section>
       )}
-      {add && <AccountDialog loan onClose={() => setAdd(false)} />}
+      <div className="info-card">
+        <Landmark size={22} />
+        <p>
+          For money lent or borrowed without an EMI schedule, use{' '}
+          <Link className="text-link" to="/personal-loans">
+            People & businesses
+          </Link>
+          . Private records work even when the other party doesn’t use Folio. Record each debt in
+          one place to avoid counting it twice.
+        </p>
+      </div>
+      {(add || creating) && (
+        <AccountDialog
+          loan
+          onClose={() => {
+            setAdd(false);
+            const next = new URLSearchParams(params);
+            next.delete('new');
+            setParams(next, { replace: true });
+          }}
+        />
+      )}
     </>
   );
 }
@@ -264,9 +291,17 @@ export function LoanDetail() {
     { data, current: view } = useWorkspace(),
     save = useSave(),
     [pay, setPay] = useState(false),
+    [paymentDate, setPaymentDate] = useState(today()),
+    [paymentAccount, setPaymentAccount] = useState(''),
     [edit, setEdit] = useState(false),
     [limit, setLimit] = useState(24);
-  const l = view.loans.find((l) => l.loan.id === id);
+  const l = view.loans.find((l) => l.loan.id === id),
+    paymentAccounts = data.accounts.filter(
+      (a) => !a.archived && a.type !== 'loan' && a.currency === l?.loan.currency,
+    );
+  const payments = data.loan_payments
+    .filter((p) => p.loan_id === id)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
   if (!l)
     return (
       <Empty title="Loan not found">
@@ -288,7 +323,15 @@ export function LoanDetail() {
             <button className="btn secondary" onClick={() => setEdit(true)}>
               Edit loan
             </button>
-            <AddButton onClick={() => setPay(true)}>Record payment</AddButton>
+            <AddButton
+              onClick={() => {
+                setPaymentDate(today());
+                setPaymentAccount('');
+                setPay(true);
+              }}
+            >
+              Record payment
+            </AddButton>
           </div>
         }
       />
@@ -337,7 +380,7 @@ export function LoanDetail() {
           title="Payment history"
           description="EMI payments split into principal and interest. Prepayments reduce principal directly."
         />
-        {l.payments.length ? (
+        {payments.length ? (
           <div className="table-scroll">
             <table>
               <thead>
@@ -351,9 +394,12 @@ export function LoanDetail() {
                 </tr>
               </thead>
               <tbody>
-                {[...l.payments].reverse().map((p) => (
+                {[...payments].reverse().map((p) => (
                   <tr key={p.id}>
-                    <td>{displayDate(p.date)}</td>
+                    <td>
+                      {displayDate(p.date)}
+                      {p.date > today() && <span className="tag">Future date · excluded</span>}
+                    </td>
                     <td>
                       <span className="badge">{p.kind}</span>
                     </td>
@@ -448,6 +494,11 @@ export function LoanDetail() {
         <Dialog
           title="One step closer"
           submit="Record payment"
+          submitDisabled={
+            !paymentDate ||
+            paymentDate > today() ||
+            !paymentAccounts.some((a) => a.id === paymentAccount)
+          }
           onClose={() => setPay(false)}
           onSubmit={async (f) => {
             await save.mutateAsync({
@@ -473,20 +524,31 @@ export function LoanDetail() {
               l.outstanding + monthlyInterest(l.outstanding, l.loan.rate_bps!),
             )}
           />
-          <Field label="Paid from">
-            <select name="account_id" required>
-              <option value="">Select an account</option>
-              {data.accounts
-                .filter((a) => !a.archived && a.type !== 'loan' && a.currency === l.loan.currency)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
-          </Field>
-          <Field label="Payment date">
-            <input type="date" name="date" required defaultValue={today()} />
+          <AccountPicker
+            label="Paid from"
+            accounts={paymentAccounts}
+            value={paymentAccount}
+            onChange={setPaymentAccount}
+            error={
+              !paymentAccounts.length
+                ? 'Add an active account in the loan currency first.'
+                : paymentAccount && !paymentAccounts.some((a) => a.id === paymentAccount)
+                  ? 'This account is unavailable. Choose another active account.'
+                  : undefined
+            }
+          />
+          <Field
+            label="Payment date"
+            error={paymentDate > today() ? EXPENSE_DATE_ERROR : undefined}
+          >
+            <input
+              type="date"
+              name="date"
+              required
+              max={today()}
+              value={paymentDate}
+              onChange={(event) => setPaymentDate(event.currentTarget.value)}
+            />
           </Field>
           <p className="hint">
             Payments create an expense transaction. Enter them in date order. Remove newer payments

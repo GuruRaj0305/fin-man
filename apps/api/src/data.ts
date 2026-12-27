@@ -10,6 +10,9 @@ import {
   goalProgress,
   budgetProgress,
   accountBalance,
+  EXPENSE_DATE_ERROR,
+  personalLoanTotals,
+  privateLoanTransactions,
 } from '@folio/shared';
 
 export const tables = [
@@ -23,6 +26,9 @@ export const tables = [
   'contributions',
   'budgets',
   'loan_payments',
+  'private_loans',
+  'private_repayments',
+  'private_corrections',
 ] as const;
 export type Table = (typeof tables)[number];
 export type Row = Record<string, unknown>;
@@ -32,6 +38,7 @@ const referenceKeys = new Set([
   'to_account_id',
   'category_id',
   'loan_id',
+  'repayment_id',
   'transaction_id',
   'holding_id',
   'goal_id',
@@ -57,19 +64,39 @@ export function decode(table: Table, row: Row, userId: number): Row {
       if (typeof row[key] === 'string') row[key] = row[key].slice(`${userId}:`.length);
   if (table === 'accounts' || table === 'categories') row.archived = !!row.archived;
   if (table === 'transactions') row.tags = JSON.parse(String(row.tags));
+  if (table === 'private_repayments') row.reversed = !!row.reversed;
   return row;
 }
 export async function loadData(db: D1Database, userId: number): Promise<Dataset> {
   const results = await db.batch<Row>([
     ...tables.map((t) => db.prepare(`SELECT * FROM ${t} WHERE user_id=?`).bind(userId)),
     db.prepare('SELECT currency FROM users WHERE id=?').bind(userId),
+    db.prepare('SELECT * FROM personal_loan_entries WHERE user_id=?').bind(userId),
   ]);
-  return datasetSchema.parse({
+  const data = datasetSchema.parse({
     ...Object.fromEntries(
       tables.map((t, i) => [t, results[i].results.map((r) => decode(t, r, userId))]),
     ),
     currency: results[tables.length].results[0]?.currency ?? 'INR',
   });
+  data.transactions.push(
+    ...privateLoanTransactions(data),
+    ...results[tables.length + 1].results.map((row) => ({
+      id: String(row.id),
+      created_at: String(row.created_at),
+      date: String(row.date),
+      type: row.type as Transaction['type'],
+      amount: Number(row.amount),
+      account_id:
+        userId === 1 ? String(row.account_id) : String(row.account_id).slice(`${userId}:`.length),
+      to_account_id: null,
+      category_id: null,
+      note: String(row.note).trim(),
+      tags: [],
+      personal_loan_id: String(row.loan_id),
+    })),
+  );
+  return data;
 }
 export function accountDeletionReason(data: Dataset, id: string): string | null {
   if (data.transactions.some((t) => t.account_id === id || t.to_account_id === id))
@@ -216,6 +243,17 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
 }
 export function validateTransaction(t: Transaction, data: Dataset, importing = false) {
   const a = findAccount(data, t.account_id);
+  if (t.personal_loan_id) {
+    assert(
+      t.type.startsWith('loan_') &&
+        ['bank', 'savings', 'cash'].includes(a.type) &&
+        !t.category_id &&
+        !t.to_account_id,
+      'Invalid loan posting',
+    );
+    return;
+  }
+  assert(!t.type.startsWith('loan_'), 'Loan entries must come from a recorded loan');
   assert(a.type !== 'loan', 'Record loan repayments from the loan detail page');
   if (!importing) assert(!a.archived, 'Choose an active account');
   if (t.type === 'transfer') {
@@ -236,12 +274,90 @@ export function validateTransaction(t: Transaction, data: Dataset, importing = f
     if (!importing) assert(!cat.archived, 'Choose an active category');
   }
 }
+// Validate writes separately so old future-dated rows remain readable and correctable.
+export function validateExpenseDate(t: Pick<Transaction, 'type' | 'date'>, today: string) {
+  assert(t.type !== 'expense' || t.date <= today, EXPENSE_DATE_ERROR);
+}
+export function validatePrivateLoans(
+  d: Pick<
+    Dataset,
+    'private_loans' | 'private_repayments' | 'private_corrections' | 'accounts' | 'currency'
+  >,
+) {
+  const loans = new Map(d.private_loans.map((l) => [l.id, l]));
+  for (const p of [...d.private_repayments, ...d.private_corrections])
+    assert(loans.has(p.loan_id), 'Missing private loan');
+  const account = (id: string) => {
+    const a = d.accounts.find((a) => a.id === id);
+    assert(
+      a && ['bank', 'savings', 'cash'].includes(a.type) && a.currency === d.currency,
+      'Private loan account or currency mismatch',
+    );
+  };
+  for (const loan of d.private_loans) {
+    assert(
+      loan.currency === d.currency && (!loan.due_date || loan.due_date >= loan.date),
+      'Private loan currency or due date mismatch',
+    );
+    assert(
+      (loan.funding === 'payment') === !!loan.account_id,
+      'Private opening balances must not move cash',
+    );
+    if (loan.account_id) account(loan.account_id);
+    const payments = d.private_repayments.filter((p) => p.loan_id === loan.id),
+      corrections = d.private_corrections.filter((c) => c.loan_id === loan.id),
+      events = [
+        ...payments.map((p) => ({ kind: 'payment' as const, row: p })),
+        ...corrections.map((c) => ({ kind: 'correction' as const, row: c })),
+      ].sort(
+        (a, b) =>
+          a.row.created_at.localeCompare(b.row.created_at) || a.row.id.localeCompare(b.row.id),
+      );
+    let stamp = loan.created_at,
+      remaining = loan.amount,
+      reversed = false;
+    const active: typeof payments = [],
+      undone = new Set<string>();
+    for (const event of events) {
+      assert(!reversed && event.row.created_at > stamp, 'Invalid private loan event chronology');
+      stamp = event.row.created_at;
+      if (event.kind === 'payment') {
+        const p = event.row;
+        account(p.account_id);
+        assert(
+          p.amount <= remaining && p.date >= (active.at(-1)?.date ?? loan.date),
+          'Private repayment exceeds the balance or precedes the latest payment',
+        );
+        active.push(p);
+        remaining -= p.amount;
+      } else {
+        const correction = event.row,
+          latest = active.at(-1);
+        assert(
+          correction.repayment_id === (latest?.id ?? null),
+          'Correct the latest private repayment first',
+        );
+        if (latest) {
+          active.pop();
+          undone.add(latest.id);
+          remaining += latest.amount;
+        } else reversed = true;
+      }
+    }
+    assert(
+      (loan.status === 'reversed') === reversed &&
+        payments.every((p) => p.reversed === undone.has(p.id)),
+      'Private loan summary does not match its immutable history',
+    );
+  }
+}
 export function validateDataset(d: Dataset) {
   for (const table of tables)
     assert(
       new Set(d[table].map((r) => r.id)).size === d[table].length,
       `Duplicate IDs in ${table}`,
     );
+  validatePrivateLoans(d);
   const catKeys = d.categories.map((c) => `${c.type}:${c.name.toLowerCase()}`);
   assert(new Set(catKeys).size === catKeys.length, 'Duplicate category names');
   d.accounts.forEach((a) => validateAccount(a, d));
@@ -331,11 +447,11 @@ export function validateDataset(d: Dataset) {
   );
   d.accounts.forEach((a) => accountBalance(a, d.transactions));
 }
-export function loanDetails(data: Dataset, id: string) {
+export function loanDetails(data: Dataset, id: string, asOf = '9999-12-31') {
   const loan = findAccount(data, id);
   assert(loan.type === 'loan', 'Not a loan');
   const payments = data.loan_payments
-    .filter((p) => p.loan_id === id)
+    .filter((p) => p.loan_id === id && p.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
   const schedule = amortization(
     loan.principal!,
@@ -417,6 +533,7 @@ export function overview(data: Dataset, month: string, today: string) {
   const loanOutstanding = loans
     .filter((l) => l.loan.currency === currency && l.loan.start_date! <= asOf)
     .reduce((s, l) => s + l.outstanding, 0);
+  const personal = personalLoanTotals(baseTx, asOf, data.private_loans);
   // Investment accounts can hold cash; portfolio holdings represent separate manually tracked assets.
   const assets =
     accounts
@@ -473,7 +590,9 @@ export function overview(data: Dataset, month: string, today: string) {
           0,
         ) +
         value -
-        debt,
+        debt +
+        personalLoanTotals(baseTx, cutoff, data.private_loans).lent -
+        personalLoanTotals(baseTx, cutoff, data.private_loans).borrowed,
       invested,
       value,
     };
@@ -496,7 +615,9 @@ export function overview(data: Dataset, month: string, today: string) {
     month,
     as_of: asOf,
     currency,
-    net_worth: assets - loanOutstanding,
+    net_worth: assets - loanOutstanding + personal.lent - personal.borrowed,
+    personal_lent: personal.lent,
+    personal_borrowed: personal.borrowed,
     income,
     expense,
     savings_rate: income > 0 ? ((income - expense) / income) * 100 : 0,

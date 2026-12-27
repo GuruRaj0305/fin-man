@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import type { Category } from '@folio/shared';
 import { useWorkspace, MonthPicker } from '../App';
-import { api, download } from '../lib';
+import { api, download, today } from '../lib';
 import {
   PageHeading,
   Money,
@@ -50,7 +50,7 @@ export function Reports() {
                           ).toLocaleDateString('en-CA')
                         : `${year}-12-31`;
                   await download(
-                    `/export/transactions.csv?from=${from}&to=${to}`,
+                    `/export/transactions.csv?from=${from}&to=${to < today() ? to : today()}`,
                     `folio-${period === 'monthly' ? month : year}.csv`,
                   );
                 } catch (e) {
@@ -92,7 +92,7 @@ export function Reports() {
             />
           </label>
         )}
-        <span className="muted small">Transfers excluded</span>
+        <span className="muted small">Transfers and personal loan principal excluded</span>
       </div>
       {error && (
         <p className="form-error" role="alert">

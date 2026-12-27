@@ -1,7 +1,12 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Pencil, X } from 'lucide-react';
-import type { Dataset, TransactionWithBalances } from '@folio/shared';
+import {
+  isIncoming,
+  transactionLabels,
+  type Dataset,
+  type TransactionWithBalances,
+} from '@folio/shared';
 import { displayDate } from '../lib';
 import { Money } from './ui';
 
@@ -55,12 +60,22 @@ export function TransactionDetails({
       </div>
       <div className="dialog-body transaction-details">
         <div className="transaction-details-summary">
-          <span className={`badge ${transaction.type}`}>{transaction.type}</span>
-          <strong className={transaction.type === 'income' ? 'positive' : ''}>
-            {transaction.type === 'income' ? '+' : transaction.type === 'expense' ? '−' : ''}
+          <span className={`badge ${transaction.type}`}>{transactionLabels[transaction.type]}</span>
+          <strong className={isIncoming(transaction.type) ? 'positive' : ''}>
+            {isIncoming(transaction.type)
+              ? '+'
+              : transaction.type === 'expense' || transaction.personal_loan_id
+                ? '−'
+                : ''}
             <Money value={transaction.amount} currency={account?.currency} />
           </strong>
         </div>
+        {transaction.balance_after === null && (
+          <p className="hint" role="status">
+            This entry has a future date and is excluded from current balances and reports. Correct
+            its date to when the transaction actually happened.
+          </p>
+        )}
         <dl className="transaction-details-grid">
           <Detail label="Date">{displayDate(transaction.date)}</Detail>
           <Detail label="Currency">{account?.currency ?? data.currency}</Detail>
@@ -70,7 +85,11 @@ export function TransactionDetails({
           {transaction.type === 'transfer' ? (
             <Detail label="Receiving account">{destination?.name ?? 'Unavailable account'}</Detail>
           ) : (
-            <Detail label="Category">{category?.name ?? 'Uncategorized'}</Detail>
+            <Detail label="Category">
+              {transaction.personal_loan_id
+                ? 'Personal loan principal'
+                : (category?.name ?? 'Uncategorized')}
+            </Detail>
           )}
           <Detail label={transaction.type === 'transfer' ? 'balance before' : 'Balance before'}>
             <Money value={transaction.balance_before} currency={account?.currency} />
@@ -121,6 +140,22 @@ export function TransactionDetails({
               </Link>
             </Detail>
           )}
+          {transaction.personal_loan_id && (
+            <Detail label="Personal loan">
+              <p>
+                {transaction.loan_mode === 'private'
+                  ? 'This is a private loan entry. Apply a correction from its loan page.'
+                  : 'This shared entry requires both participants’ approval to correct.'}
+              </p>
+              <Link
+                className="text-link"
+                to={`/personal-loans/${transaction.loan_mode === 'private' ? 'private/' : ''}${transaction.personal_loan_id}`}
+                onClick={onClose}
+              >
+                View personal loan
+              </Link>
+            </Detail>
+          )}
           <Detail label="Created">
             <time dateTime={transaction.created_at}>
               {new Intl.DateTimeFormat('en-IN', {
@@ -136,7 +171,7 @@ export function TransactionDetails({
         <button className="btn secondary" onClick={onClose}>
           Close
         </button>
-        {!payment && (
+        {!payment && !transaction.personal_loan_id && (
           <button className="btn primary" onClick={onEdit} disabled={!navigator.onLine}>
             <Pencil size={15} />
             Edit transaction

@@ -3,6 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   calculateEmi,
   normalizeTags,
+  EXPENSE_DATE_ERROR,
+  dateSchema,
   toMinor,
   type Account,
   type Transaction,
@@ -198,10 +200,12 @@ export function TransactionDialog({
     [toAccountId, setToAccountId] = useState(existing?.to_account_id ?? ''),
     [categoryId, setCategoryId] = useState(existing?.category_id ?? categories[0]?.id ?? ''),
     [amountValid, setAmountValid] = useState(!!existing),
-    [dateValid, setDateValid] = useState(true);
+    [date, setDate] = useState(existing?.date ?? today());
+  const futureExpense = type === 'expense' && date > today();
   const complete =
     amountValid &&
-    dateValid &&
+    dateSchema.safeParse(date).success &&
+    !futureExpense &&
     accounts.some((a) => a.id === accountId) &&
     (type === 'transfer'
       ? toAccountId !== accountId && accounts.some((a) => a.id === toAccountId)
@@ -281,6 +285,7 @@ export function TransactionDialog({
           options={accounts.map((a) => ({ value: a.id, label: a.name }))}
           value={accountId}
           onChange={setAccountId}
+          error={!accounts.length ? 'Add an account first to record a transaction.' : undefined}
         />
         {type === 'transfer' ? (
           <SearchableSelect
@@ -312,13 +317,14 @@ export function TransactionDialog({
             onChange={setCategoryId}
           />
         )}
-        <Field label="Date">
+        <Field label="Date" error={futureExpense ? EXPENSE_DATE_ERROR : undefined}>
           <input
             name="date"
             type="date"
             required
-            defaultValue={existing?.date ?? today()}
-            onChange={(event) => setDateValid(event.currentTarget.validity.valid)}
+            max={type === 'expense' ? today() : undefined}
+            value={date}
+            onChange={(event) => setDate(event.currentTarget.value)}
           />
         </Field>
         <TagInput userId={userId} initialTags={existing?.tags} />
@@ -332,9 +338,6 @@ export function TransactionDialog({
           placeholder="What was it for? Add any transaction details."
         />
       </Field>
-      {!accounts.length && (
-        <p className="form-error">Add an account first to record a transaction.</p>
-      )}
       {refreshError && (
         <p className="form-error" role="alert">
           {refreshError}

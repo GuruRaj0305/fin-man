@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { isIncoming, transactionLabels } from '@folio/shared';
 import {
   ArrowUpRight,
   ArrowDownLeft,
@@ -110,12 +111,32 @@ export function Dashboard() {
           </div>
         </div>
       </div>
+      {(view.personal_lent > 0 || view.personal_borrowed > 0) && (
+        <div className="personal-loan-overview panel">
+          <p>
+            Owed to you{' '}
+            <strong>
+              <Money value={view.personal_lent} />
+            </strong>
+            <small>Separate from spendable cash</small>
+          </p>
+          <p>
+            You owe{' '}
+            <strong>
+              <Money value={view.personal_borrowed} />
+            </strong>
+          </p>
+          <Link className="text-link" to="/personal-loans">
+            View lent & borrowed <ArrowRight size={15} />
+          </Link>
+        </div>
+      )}
       <div className="insight-strip">
         <span>
           <Landmark size={17} />A little perspective
         </span>
         <p>
-          Total loan outstanding{' '}
+          Bank & lender outstanding{' '}
           <strong>
             <Money value={view.loan_outstanding} />
           </strong>
@@ -163,7 +184,7 @@ export function Dashboard() {
               {view.recent.map((t) => (
                 <div className="activity-row" key={t.id}>
                   <span className={`activity-icon ${t.type}`}>
-                    {t.type === 'income' ? (
+                    {isIncoming(t.type) ? (
                       <ArrowDownLeft size={18} />
                     ) : t.type === 'transfer' ? (
                       <ArrowRight size={18} />
@@ -183,13 +204,17 @@ export function Dashboard() {
                     </small>
                   </div>
                   <div className="activity-amount">
-                    <strong className={t.type === 'income' ? 'positive' : ''}>
-                      {t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}
+                    <strong className={isIncoming(t.type) ? 'positive' : ''}>
+                      {isIncoming(t.type)
+                        ? '+'
+                        : t.type === 'expense' || t.personal_loan_id
+                          ? '−'
+                          : ''}
                       <Money value={t.amount} />
                     </strong>
                     <small>
                       {data.categories.find((c) => c.id === t.category_id)?.name ??
-                        'Between accounts'}
+                        (t.personal_loan_id ? transactionLabels[t.type] : 'Between accounts')}
                     </small>
                   </div>
                 </div>

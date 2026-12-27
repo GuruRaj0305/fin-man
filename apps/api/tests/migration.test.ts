@@ -23,7 +23,13 @@ it('preserves the legacy owner, financial records and sessions while enabling em
         "INSERT INTO transactions(id,date,type,amount,account_id,category_id,created_at) VALUES('old_tx','2026-10-01','expense',100,'old_bank','cat_food','2026-10-01T00:00:00Z')",
       ),
     ]);
-    await applyMigrations(db, ['0003_multi_user.sql', '0004_workspace_currency.sql']);
+    await applyMigrations(db, [
+      '0003_multi_user.sql',
+      '0004_workspace_currency.sql',
+      '0005_tag_search.sql',
+      '0006_connections_personal_loans.sql',
+      '0007_private_loans.sql',
+    ]);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({
       authenticated: true,

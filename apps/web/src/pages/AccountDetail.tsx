@@ -148,6 +148,8 @@ export function AccountDetail() {
           { label: 'Total expenses', amount: stats.expense },
           { label: 'Transfers received', amount: stats.transfer_in },
           { label: 'Transfers sent', amount: stats.transfer_out },
+          { label: 'Personal loan payments received', amount: stats.loan_in },
+          { label: 'Personal loan payments sent', amount: stats.loan_out },
         ].map((metric) => (
           <div className="panel metric" key={metric.label}>
             <small>{metric.label}</small>

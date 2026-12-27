@@ -8,11 +8,24 @@ export async function applyMigrations(db: D1Database, names?: string[]) {
       .filter((file) => file.endsWith('.sql'))
       .sort()) {
     const sql = readFileSync(new URL(name, directory), 'utf8');
-    // Split top-level statements in these migrations, keeping trigger BEGIN/END blocks intact.
-    const statements = sql
-      .split(/(?<=;)\s*(?=(?:--|CREATE\b|ALTER\b|INSERT\b|DROP\b|PRAGMA\b))/i)
-      .map((statement) => statement.trim())
-      .filter(Boolean);
+    // Trigger bodies can contain several INSERT/UPDATE statements and nested CASEs.
+    const statements: string[] = [];
+    let start = 0,
+      depth = 0,
+      trigger = false;
+    const tokens = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\b[A-Za-z_]+\b|;/g;
+    for (const match of sql.matchAll(tokens)) {
+      const token = match[0].toUpperCase();
+      if (token === 'TRIGGER') trigger = true;
+      if (trigger && (token === 'BEGIN' || token === 'CASE')) depth++;
+      if (trigger && token === 'END') depth--;
+      if (token === ';' && (!trigger || depth === 0)) {
+        statements.push(sql.slice(start, match.index! + 1));
+        start = match.index! + 1;
+        trigger = false;
+        depth = 0;
+      }
+    }
     await db.batch(statements.map((statement) => db.prepare(statement)));
   }
 }

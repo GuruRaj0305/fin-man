@@ -29,9 +29,71 @@ export const dateSchema = z
     return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === v;
   }, 'Use a valid YYYY-MM-DD date');
 export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+export const EXPENSE_DATE_ERROR = 'Expense date must be today or earlier. Use the date you paid.';
 const text = z.string().trim().min(1).max(120);
 const timestamp = z.string().datetime();
 const base = { id: idSchema, created_at: timestamp };
+const privateLoanTerms = z.object({
+  direction: z.enum(['lend', 'borrow']),
+  counterparty_name: text,
+  counterparty_kind: z.enum(['person', 'business']).default('person'),
+  contact: z.string().trim().max(254).default(''),
+  amount: positiveMinor,
+  funding: z.enum(['payment', 'opening']),
+  account_id: idSchema.nullable().default(null),
+  date: dateSchema,
+  due_date: dateSchema.nullable().default(null),
+  note: z.string().trim().max(1000).default(''),
+});
+export const privateLoanInput = privateLoanTerms
+  .extend({ id: z.string().uuid() })
+  .strict()
+  .superRefine((v, ctx) => {
+    if ((v.funding === 'payment') !== !!v.account_id)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['account_id'],
+        message: 'Select an account for a payment; an opening balance must not move cash',
+      });
+    if (v.due_date && v.due_date < v.date)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['due_date'],
+        message: 'Due date must be on or after the payment or opening date',
+      });
+  });
+export const privateLoanSchema = privateLoanTerms
+  .extend({
+    ...base,
+    id: z.string().uuid(),
+    currency: currencySchema,
+    status: z.enum(['accepted', 'reversed']),
+  })
+  .strict();
+export const privateRepaymentSchema = z
+  .object({
+    ...base,
+    id: z.string().uuid(),
+    loan_id: z.string().uuid(),
+    amount: positiveMinor,
+    account_id: idSchema,
+    date: dateSchema,
+    note: z.string().trim().max(1000).default(''),
+    reversed: z.boolean(),
+  })
+  .strict();
+export const privateCorrectionSchema = z
+  .object({
+    ...base,
+    id: z.string().uuid(),
+    loan_id: z.string().uuid(),
+    repayment_id: z.string().uuid().nullable(),
+    reason: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+export type PrivateLoanRecord = z.infer<typeof privateLoanSchema>;
+export type PrivateRepaymentRecord = z.infer<typeof privateRepaymentSchema>;
+export type PrivateCorrectionRecord = z.infer<typeof privateCorrectionSchema>;
 export const accountInput = z
   .object({
     name: text,
@@ -67,7 +129,32 @@ export const transactionInput = z
     tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
   })
   .strict();
-export const transactionSchema = transactionInput.extend(base);
+// Shared-loan postings are read-only projections, never accepted by transactionInput.
+export const transactionTypes = [
+  'income',
+  'expense',
+  'transfer',
+  'loan_lent',
+  'loan_borrowed',
+  'loan_repayment_in',
+  'loan_repayment_out',
+] as const;
+export const transactionSchema = transactionInput
+  .extend({
+    ...base,
+    type: z.enum(transactionTypes),
+    personal_loan_id: idSchema.optional(),
+    loan_mode: z.enum(['shared', 'private']).optional(),
+    note: z.string().trim().max(1200),
+  })
+  .superRefine((entry, context) => {
+    if (!entry.personal_loan_id && entry.note.length > 1000)
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['note'],
+        message: 'Notes must be at most 1000 characters',
+      });
+  });
 export const paymentInput = z
   .object({
     date: dateSchema,
@@ -181,7 +268,7 @@ export const transactionQuery = listQuery.extend({
   to: dateSchema.optional(),
   account_id: idSchema.optional(),
   category_id: idSchema.optional(),
-  type: z.enum(['income', 'expense', 'transfer']).optional(),
+  type: z.enum(transactionTypes).optional(),
   search: z.string().max(200).optional(),
 });
 export const tagSearchQuery = z
@@ -212,6 +299,9 @@ export const datasetSchema = z
     categories: z.array(categorySchema).max(2000),
     transactions: z.array(transactionSchema).max(50000),
     loan_payments: z.array(paymentSchema).max(10000),
+    private_loans: z.array(privateLoanSchema).max(10000).default([]),
+    private_repayments: z.array(privateRepaymentSchema).max(20000).default([]),
+    private_corrections: z.array(privateCorrectionSchema).max(20000).default([]),
     holdings: z.array(holdingSchema).max(2000),
     investment_entries: z.array(entrySchema).max(10000),
     valuations: z.array(valuationSchema).max(20000),
@@ -235,8 +325,8 @@ export type Account = z.infer<typeof accountSchema> & { balance?: number };
 export type Category = z.infer<typeof categorySchema>;
 export type Transaction = z.infer<typeof transactionSchema>;
 export type TransactionWithBalances = Transaction & {
-  balance_before: number;
-  balance_after: number;
+  balance_before: number | null;
+  balance_after: number | null;
   to_balance_before: number | null;
   to_balance_after: number | null;
 };
@@ -252,6 +342,8 @@ export type AccountDetail = {
     expense: number;
     transfer_in: number;
     transfer_out: number;
+    loan_in: number;
+    loan_out: number;
     transaction_count: number;
   };
   goals: Goal[];

@@ -1,5 +1,5 @@
-import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import type { Context } from 'hono';
+import { parse } from 'cookie';
+import type { CookieOptions, Request, Response } from 'express';
 import type { Env } from './types';
 import type { User } from '@folio/shared';
 
@@ -67,50 +67,53 @@ export async function sign(value: string, secret: string): Promise<string> {
 }
 const IDLE = 7 * 86400,
   ABSOLUTE = 30 * 86400;
-function cookieOptions(c: Context<Env>) {
+function cookieOptions(env: Env): CookieOptions {
   return {
     httpOnly: true,
-    secure: c.env.ENVIRONMENT !== 'development',
-    sameSite: 'Strict' as const,
+    secure: env.ENVIRONMENT !== 'development',
+    sameSite: 'strict',
     path: '/',
-    maxAge: IDLE,
+    maxAge: IDLE * 1000,
   };
 }
-function cookieName(c: Context<Env>) {
-  return c.env.ENVIRONMENT === 'development' ? 'folio_session' : '__Host-folio_session';
+function cookieName(env: Env) {
+  return env.ENVIRONMENT === 'development' ? 'folio_session' : '__Host-folio_session';
 }
-export async function createSession(c: Context<Env>, userId: number): Promise<void> {
+export async function createSession(res: Response, env: Env, userId: number): Promise<void> {
   const token = hex(crypto.getRandomValues(new Uint8Array(32))),
     now = Math.floor(Date.now() / 1000);
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ? OR absolute_expires_at < ?').bind(
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE expires_at < ? OR absolute_expires_at < ?').bind(
       now,
       now,
     ),
-    c.env.DB.prepare(
+    env.DB.prepare(
       'INSERT INTO sessions(token_hash,user_id,expires_at,absolute_expires_at) VALUES(?,?,?,?)',
     ).bind(await digest(token), userId, now + IDLE, now + ABSOLUTE),
   ]);
-  setCookie(
-    c,
-    cookieName(c),
-    `${token}.${await sign(token, c.env.SESSION_SECRET)}`,
-    cookieOptions(c),
+  res.cookie(
+    cookieName(env),
+    `${token}.${await sign(token, env.SESSION_SECRET)}`,
+    cookieOptions(env),
   );
 }
-export async function readSession(c: Context<Env>): Promise<{ key: string; user: User } | null> {
-  const raw = getCookie(c, cookieName(c));
+export async function readSession(
+  req: Request,
+  res: Response,
+  env: Env,
+): Promise<{ key: string; user: User } | null> {
+  const raw = parse(req.get('Cookie') ?? '')[cookieName(env)];
   if (!raw) return null;
   const [token, signature] = raw.split('.');
   if (
     !/^[a-f0-9]{64}$/.test(token) ||
     !signature ||
-    !constantEqual(await sign(token, c.env.SESSION_SECRET), signature)
+    !constantEqual(await sign(token, env.SESSION_SECRET), signature)
   )
     return null;
   const key = await digest(token),
     now = Math.floor(Date.now() / 1000);
-  const s = await c.env.DB.prepare(
+  const s = await env.DB.prepare(
     `SELECT s.expires_at, s.absolute_expires_at, u.id, u.name, u.email, u.role,
       u.created_at, u.last_login_at FROM sessions s JOIN users u ON u.id=s.user_id
       WHERE s.token_hash=? AND s.expires_at>? AND s.absolute_expires_at>?`,
@@ -121,20 +124,20 @@ export async function readSession(c: Context<Env>): Promise<{ key: string; user:
   const expires = Math.min(now + IDLE, s.absolute_expires_at);
   // Refresh at most once per hour to avoid writes on every authenticated read.
   if (expires - s.expires_at >= 3600) {
-    await c.env.DB.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?')
+    await env.DB.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?')
       .bind(expires, key)
       .run();
-    setCookie(c, cookieName(c), raw, { ...cookieOptions(c), maxAge: expires - now });
+    res.cookie(cookieName(env), raw, { ...cookieOptions(env), maxAge: (expires - now) * 1000 });
   }
   const { expires_at: _idle, absolute_expires_at: _absolute, ...user } = s;
   void _idle;
   void _absolute;
   return { key, user };
 }
-export function clearSession(c: Context<Env>): void {
-  deleteCookie(c, cookieName(c), {
+export function clearSession(res: Response, env: Env): void {
+  res.clearCookie(cookieName(env), {
     path: '/',
-    secure: c.env.ENVIRONMENT !== 'development',
-    sameSite: 'Strict',
+    secure: env.ENVIRONMENT !== 'development',
+    sameSite: 'strict',
   });
 }

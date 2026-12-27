@@ -13,7 +13,17 @@ import {
   addMonths,
   parseCsv,
   escapeCsv,
+  localDate,
 } from './calculations';
+describe('calendar days in time zones', () => {
+  it('handles midnight in positive and negative offsets, leap day and year rollover', () => {
+    expect(localDate(new Date('2026-11-23T19:00:00Z'), 'Asia/Kolkata')).toBe('2026-11-24');
+    expect(localDate(new Date('2026-11-23T01:00:00Z'), 'Pacific/Honolulu')).toBe('2026-11-22');
+    expect(localDate(new Date('2024-02-28T19:00:00Z'), 'Asia/Kolkata')).toBe('2024-02-29');
+    expect(localDate(new Date('2026-12-31T23:30:00Z'), 'Asia/Kolkata')).toBe('2027-01-01');
+    expect(() => localDate(new Date(), 'invalid/time-zone')).toThrow();
+  });
+});
 describe('exact money', () => {
   it('parses decimals without binary floating point rounding', () => {
     expect(toMinor('0.29')).toBe(29);

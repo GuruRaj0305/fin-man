@@ -1,0 +1,858 @@
+import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
+import { z, ZodError, type ZodTypeAny } from 'zod';
+import {
+  accountInput,
+  categoryInput,
+  transactionInput,
+  holdingInput,
+  entryInput,
+  valuationInput,
+  goalInput,
+  contributionInput,
+  budgetInput,
+  paymentInput,
+  currencyInput,
+  importSchema,
+  transactionQuery,
+  tagSearchQuery,
+  listQuery,
+  monthSchema,
+  idSchema,
+  dateSchema,
+  monthlyInterest,
+  accountBalance,
+  transactionBalanceHistory,
+  decimalMoney,
+  escapeCsv,
+  localDate,
+  privateLoanTransactions,
+  type Dataset,
+  type Account,
+  type AccountDetail,
+  type Transaction,
+  type Payment,
+} from '@folio/shared';
+import type { Env } from './types';
+import { readSession } from './auth';
+import { createAuthRoutes } from './auth-routes';
+import { createConnectionRoutes } from './connections';
+import { createPrivateLoanRoutes, privateTables } from './private-loans';
+import { canonicalizeTags, searchTags } from './tags';
+import {
+  loadData,
+  accountDeletionReason,
+  storageId,
+  insert,
+  bulkInsert,
+  tables,
+  assert,
+  DomainError,
+  validateAccount,
+  validateTransaction,
+  validateExpenseDate,
+  validateDataset,
+  validatePrivateLoans,
+  loanDetails,
+  holdingDetails,
+  overview,
+  type Table,
+  type Row,
+} from './data';
+
+const prefix = '/api/v1';
+const open = new Set([
+  `${prefix}/auth/status`,
+  `${prefix}/auth/setup`,
+  `${prefix}/auth/login`,
+  `${prefix}/auth/register`,
+]);
+const fail = (res: Response, code: string, message: string, status: number, details?: unknown) =>
+  res.status(status).json({ error: { code, message, ...(details ? { details } : {}) } });
+const now = () => new Date().toISOString();
+const record = (body: Row): Row & { id: string; created_at: string } => ({
+  ...body,
+  id: crypto.randomUUID(),
+  created_at: now(),
+});
+const parseId = (req: Request) => idSchema.parse(req.params.id);
+
+export function createApp(env: Env) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.disable('etag');
+  app.enable('case sensitive routing');
+  app.enable('strict routing');
+
+  app.use(async (req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Frame-Options', 'DENY');
+    res.set(
+      'Content-Security-Policy',
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    res.set('Cache-Control', 'no-store');
+    if (env.ENVIRONMENT !== 'development') res.set('Strict-Transport-Security', 'max-age=31536000');
+    if (!req.path.startsWith('/api/')) return fail(res, 'NOT_FOUND', 'API route not found', 404);
+    if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32)
+      return fail(res, 'CONFIGURATION', 'Server secret is not configured', 500);
+    try {
+      res.locals.today = localDate(new Date(), req.get('X-Finance-Timezone') ?? 'UTC');
+    } catch {
+      return fail(res, 'VALIDATION', 'Use a valid IANA time zone in X-Finance-Timezone', 400);
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      if (req.get('X-Finance-Client') !== 'web')
+        return fail(res, 'CSRF', 'Missing application request header', 403);
+      const origin = req.get('Origin');
+      if (origin && origin !== env.APP_ORIGIN)
+        return fail(res, 'CSRF', 'Request origin is not allowed', 403);
+      if (!req.get('Content-Type')?.startsWith('application/json'))
+        return fail(res, 'CONTENT_TYPE', 'Use application/json', 400);
+    }
+    if (!open.has(req.path)) {
+      const session = await readSession(req, res, env);
+      if (!session) return fail(res, 'UNAUTHORIZED', 'Please sign in', 401);
+      res.locals.session = session.key;
+      res.locals.user = session.user;
+    }
+    next();
+  });
+  app.use(express.json({ limit: 20 * 1024 * 1024, strict: false }));
+  app.use(prefix, createAuthRoutes(env));
+  app.use(prefix, createConnectionRoutes(env));
+  app.use(prefix, createPrivateLoanRoutes(env));
+
+  function page<T>(rows: T[], query: { page: number; limit: number }) {
+    return {
+      data: rows.slice((query.page - 1) * query.limit, query.page * query.limit),
+      total: rows.length,
+      ...query,
+    };
+  }
+  app.get(`${prefix}/snapshot`, async (req, res) =>
+    res.json(await loadData(env.DB, res.locals.user.id)),
+  );
+  app.get(`${prefix}/tags`, async (req, res) => {
+    const { exclude, ...params } = req.query;
+    const query = tagSearchQuery.parse({
+      ...params,
+      exclude: exclude === undefined ? [] : Array.isArray(exclude) ? exclude : [exclude],
+    });
+    return res.json({ data: await searchTags(env.DB, res.locals.user.id, query) });
+  });
+  app.get(`${prefix}/accounts/:id`, async (req, res) => {
+    const id = parseId(req),
+      data = await loadData(env.DB, res.locals.user.id),
+      account = data.accounts.find((account) => account.id === id);
+    if (!account) return fail(res, 'NOT_FOUND', 'Account not found', 404);
+    const stats = {
+      income: 0,
+      expense: 0,
+      transfer_in: 0,
+      transfer_out: 0,
+      loan_in: 0,
+      loan_out: 0,
+      transaction_count: 0,
+    };
+    const recorded = data.transactions.filter((t) => t.date <= res.locals.today);
+    for (const transaction of recorded) {
+      if (transaction.account_id === id) {
+        stats.transaction_count++;
+        if (transaction.type === 'income') stats.income += transaction.amount;
+        else if (transaction.type === 'expense') stats.expense += transaction.amount;
+        else if (transaction.type === 'transfer') stats.transfer_out += transaction.amount;
+        else if (transaction.type === 'loan_borrowed' || transaction.type === 'loan_repayment_in')
+          stats.loan_in += transaction.amount;
+        else stats.loan_out += transaction.amount;
+      } else if (transaction.type === 'transfer' && transaction.to_account_id === id) {
+        stats.transaction_count++;
+        stats.transfer_in += transaction.amount;
+      }
+    }
+    return res.json({
+      account: {
+        ...account,
+        balance:
+          account.type === 'loan'
+            ? loanDetails(data, id, res.locals.today).outstanding
+            : accountBalance(account, recorded),
+      },
+      stats,
+      goals: data.goals.filter((goal) => goal.account_id === id),
+      delete_reason: accountDeletionReason(data, id),
+    } satisfies AccountDetail);
+  });
+  app.put(`${prefix}/settings/currency`, async (req, res) => {
+    const { currency } = currencyInput.parse(req.body),
+      userId = res.locals.user.id;
+    // One atomic batch changes the workspace unit, including archived accounts and loans.
+    // Monetary values and payment allocations are deliberately left untouched.
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET currency=? WHERE id=?').bind(currency, userId),
+      env.DB.prepare('UPDATE accounts SET currency=? WHERE user_id=?').bind(currency, userId),
+    ]);
+    return res.json({ currency });
+  });
+  app.get(`${prefix}/overview`, async (req, res) => {
+    const q = z.object({ month: monthSchema, today: dateSchema }).parse(req.query);
+    return res.json(
+      overview(
+        await loadData(env.DB, res.locals.user.id),
+        q.month,
+        q.today < res.locals.today ? q.today : res.locals.today,
+      ),
+    );
+  });
+  app.get(`${prefix}/reports`, async (req, res) => {
+    const q = z
+      .object({ year: z.coerce.number().int().min(1900).max(9999), month: monthSchema.optional() })
+      .parse(req.query);
+    const data = await loadData(env.DB, res.locals.user.id),
+      ids = new Set(data.accounts.filter((a) => a.currency === data.currency).map((a) => a.id));
+    const tx = data.transactions.filter(
+      (t) =>
+        ids.has(t.account_id) &&
+        t.date <= res.locals.today &&
+        (t.type === 'income' || t.type === 'expense') &&
+        (q.month ? t.date.startsWith(q.month) : t.date.startsWith(String(q.year))),
+    );
+    return res.json({
+      currency: data.currency,
+      income: tx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
+      expense: tx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
+      categories: data.categories.map((c) => ({
+        ...c,
+        amount: tx.filter((t) => t.category_id === c.id).reduce((s, t) => s + t.amount, 0),
+      })),
+    });
+  });
+
+  const resources: [string, Table, ZodTypeAny][] = [
+    ['accounts', 'accounts', accountInput],
+    ['categories', 'categories', categoryInput],
+    ['transactions', 'transactions', transactionInput],
+    ['investments', 'holdings', holdingInput],
+    ['goals', 'goals', goalInput],
+    ['budgets', 'budgets', budgetInput],
+  ];
+  for (const [path, table, schema] of resources) {
+    app.get(`${prefix}/${path}`, async (req, res) => {
+      const data = await loadData(env.DB, res.locals.user.id),
+        q =
+          table === 'transactions' ? transactionQuery.parse(req.query) : listQuery.parse(req.query);
+      let rows: Row[] = [...data[table]];
+      if (table === 'accounts')
+        rows = data.accounts.map((a) => ({
+          ...a,
+          balance: accountBalance(
+            a,
+            data.transactions.filter((t) => t.date <= res.locals.today),
+          ),
+        }));
+      if (table === 'transactions') {
+        const f = transactionQuery.parse(req.query);
+        rows = transactionBalanceHistory(data.accounts, data.transactions, res.locals.today)
+          .filter(
+            (t) =>
+              (!f.from || t.date >= f.from) &&
+              (!f.to || t.date <= f.to) &&
+              (!f.account_id ||
+                t.account_id === f.account_id ||
+                t.to_account_id === f.account_id) &&
+              (!f.category_id || t.category_id === f.category_id) &&
+              (!f.type || t.type === f.type) &&
+              (!f.search ||
+                [t.note, ...t.tags, data.categories.find((c) => c.id === t.category_id)?.name ?? '']
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(f.search.toLowerCase())),
+          )
+          .reverse();
+      }
+      return res.json(page(rows, { page: q.page, limit: q.limit }));
+    });
+    app.post(`${prefix}/${path}`, async (req, res) => {
+      const input = req.body,
+        body = schema.parse(input) as Row;
+      if (table === 'transactions')
+        body.tags = await canonicalizeTags(env.DB, res.locals.user.id, body.tags as string[]);
+      const row = record(body),
+        data = await loadData(env.DB, res.locals.user.id);
+      if (table === 'accounts') {
+        assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
+        row.currency = data.currency;
+        validateAccount(row as Account, data);
+      }
+      if (table === 'transactions') {
+        validateExpenseDate(row as Transaction, res.locals.today);
+        validateTransaction(row as Transaction, data);
+      }
+      if (table === 'goals' && body.account_id)
+        assert(
+          !data.accounts.find((a) => a.id === body.account_id)?.archived,
+          'Choose an active account',
+        );
+      const candidate = { ...data, [table]: [...data[table], row] } as Dataset;
+      validateDataset(candidate);
+      await insert(env.DB, res.locals.user.id, table, row).run();
+      return res.status(201).json(row);
+    });
+    app.put(`${prefix}/${path}/:id`, async (req, res) => {
+      const id = parseId(req),
+        input = req.body,
+        body = schema.parse(input) as Row,
+        data = await loadData(env.DB, res.locals.user.id),
+        old = data[table].find((r) => r.id === id);
+      if (!old) return fail(res, 'NOT_FOUND', 'Record not found', 404);
+      if (table === 'transactions' && (old as Transaction).personal_loan_id)
+        throw new DomainError(
+          'Loan entries can only be corrected on the loan detail page. Shared records require both participants’ approval.',
+          409,
+        );
+      if (table === 'transactions')
+        body.tags = await canonicalizeTags(env.DB, res.locals.user.id, body.tags as string[]);
+      if (table === 'transactions' && data.loan_payments.some((p) => p.transaction_id === id))
+        throw new DomainError('Remove the latest loan payment and record it again to change it');
+      if (table === 'accounts') {
+        assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
+        body.currency = data.currency;
+      }
+      const row = { ...body, id, created_at: old.created_at };
+      if (table === 'accounts') validateAccount(row as Account, data, true);
+      if (table === 'transactions') {
+        validateExpenseDate(row as Transaction, res.locals.today);
+        validateTransaction(row as Transaction, data);
+      }
+      const candidate = {
+        ...data,
+        [table]: data[table].map((r) => (r.id === id ? row : r)),
+      } as Dataset;
+      validateDataset(candidate);
+      await insert(env.DB, res.locals.user.id, table, row, true).run();
+      return res.json(row);
+    });
+    app.delete(`${prefix}/${path}/:id`, async (req, res) => {
+      z.object({}).strict().parse(req.body);
+      const id = parseId(req),
+        data = await loadData(env.DB, res.locals.user.id);
+      if (!data[table].some((r) => r.id === id))
+        return fail(res, 'NOT_FOUND', 'Record not found', 404);
+      if (table === 'accounts') {
+        const reason = accountDeletionReason(data, id);
+        if (reason) throw new DomainError(reason, 409);
+      }
+      if (
+        table === 'categories' &&
+        (data.transactions.some((t) => t.category_id === id) ||
+          data.budgets.some((b) => b.category_id === id))
+      ) {
+        throw new DomainError(
+          'This category is used by transactions or budgets. Archive it to hide it without losing history.',
+          409,
+        );
+      }
+      if (table === 'transactions') {
+        if (data.transactions.find((t) => t.id === id)?.personal_loan_id)
+          throw new DomainError(
+            'Loan entries can only be corrected on the loan detail page. Shared records require both participants’ approval.',
+            409,
+          );
+        const payment = data.loan_payments.find((p) => p.transaction_id === id);
+        if (payment) {
+          const payments = loanDetails(data, payment.loan_id).payments;
+          assert(
+            payments.at(-1)?.id === payment.id,
+            'Remove newer loan payments first to preserve interest allocation',
+          );
+        }
+      }
+      // Cascades intentionally remove detail records with a holding or goal.
+      await env.DB.prepare(`DELETE FROM ${table} WHERE id=? AND user_id=?`)
+        .bind(storageId(res.locals.user.id, id), res.locals.user.id)
+        .run();
+      return res.json({ ok: true });
+    });
+  }
+
+  app.get(`${prefix}/loans`, async (req, res) => {
+    const q = listQuery.parse(req.query),
+      data = await loadData(env.DB, res.locals.user.id);
+    return res.json(
+      page(
+        data.accounts
+          .filter((a) => a.type === 'loan')
+          .map((a) => loanDetails(data, a.id, res.locals.today)),
+        q,
+      ),
+    );
+  });
+  app.post(`${prefix}/loans`, async (req, res) => {
+    const input = req.body as Row,
+      row = record(accountInput.parse({ ...input, type: 'loan' })),
+      data = await loadData(env.DB, res.locals.user.id);
+    assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
+    row.currency = data.currency;
+    validateAccount(row as Account, data);
+    await insert(env.DB, res.locals.user.id, 'accounts', row).run();
+    return res.status(201).json(row);
+  });
+  app.get(`${prefix}/loans/:id`, async (req, res) =>
+    res.json(
+      loanDetails(await loadData(env.DB, res.locals.user.id), parseId(req), res.locals.today),
+    ),
+  );
+  app.get(`${prefix}/loans/:id/schedule`, async (req, res) =>
+    res.json(
+      loanDetails(await loadData(env.DB, res.locals.user.id), parseId(req), res.locals.today)
+        .schedule,
+    ),
+  );
+  app.post(`${prefix}/loans/:id/payments`, async (req, res) => {
+    const id = parseId(req),
+      b = paymentInput.parse(req.body),
+      data = await loadData(env.DB, res.locals.user.id),
+      detail = loanDetails(data, id);
+    validateExpenseDate({ type: 'expense', date: b.date }, res.locals.today);
+    const source = data.accounts.find((a) => a.id === b.account_id);
+    assert(
+      source &&
+        !source.archived &&
+        source.type !== 'loan' &&
+        source.currency === detail.loan.currency,
+      'Choose an active payment account in the same currency',
+    );
+    assert(
+      b.date >= detail.loan.start_date! &&
+        b.date >= (detail.payments.at(-1)?.date ?? detail.loan.start_date!),
+      'Record loan payments in date order',
+    );
+    assert(detail.outstanding > 0, 'This loan is paid off');
+    const interest =
+      b.kind === 'prepayment' ? 0 : monthlyInterest(detail.outstanding, detail.loan.rate_bps!);
+    const principal = b.amount - interest;
+    assert(
+      principal > 0 && principal <= detail.outstanding,
+      'Payment must cover interest and cannot exceed the outstanding amount',
+    );
+    const cat =
+      data.categories.find(
+        (c) => c.type === 'expense' && !c.archived && c.name.toLowerCase() === 'emi',
+      ) ?? data.categories.find((c) => c.type === 'expense' && !c.archived);
+    assert(cat, 'Create an expense category first');
+    const tx = record(
+      transactionInput.parse({
+        date: b.date,
+        type: 'expense',
+        amount: b.amount,
+        account_id: b.account_id,
+        category_id: cat.id,
+        note: `${b.kind === 'prepayment' ? 'Prepayment' : 'EMI'} · ${detail.loan.name}`,
+      }),
+    );
+    const payment = record({
+      loan_id: id,
+      transaction_id: tx.id,
+      date: b.date,
+      kind: b.kind,
+      amount: b.amount,
+      principal,
+      interest,
+    }) as Payment;
+    await env.DB.batch([
+      insert(env.DB, res.locals.user.id, 'transactions', tx),
+      insert(env.DB, res.locals.user.id, 'loan_payments', payment),
+    ]);
+    return res.status(201).json(payment);
+  });
+  app.delete(`${prefix}/loans/:id/payments/:paymentId`, async (req, res) => {
+    z.object({}).strict().parse(req.body);
+    const data = await loadData(env.DB, res.locals.user.id),
+      details = loanDetails(data, parseId(req));
+    const p = details.payments.find((p) => p.id === idSchema.parse(req.params.paymentId));
+    assert(p, 'Payment not found');
+    assert(details.payments.at(-1)?.id === p.id, 'Remove newer payments first');
+    await env.DB.prepare('DELETE FROM transactions WHERE id=? AND user_id=?')
+      .bind(storageId(res.locals.user.id, p.transaction_id), res.locals.user.id)
+      .run();
+    return res.json({ ok: true });
+  });
+  app.get(`${prefix}/investments/:id`, async (req, res) =>
+    res.json(holdingDetails(await loadData(env.DB, res.locals.user.id), parseId(req))),
+  );
+  for (const [path, table, schema, parentTable, parentKey] of [
+    ['investments', 'investment_entries', entryInput, 'holdings', 'holding_id'],
+    ['investments', 'valuations', valuationInput, 'holdings', 'holding_id'],
+    ['goals', 'contributions', contributionInput, 'goals', 'goal_id'],
+  ] as const) {
+    const suffix = table === 'investment_entries' ? 'entries' : table;
+    app.get(`${prefix}/${path}/:id/${suffix}`, async (req, res) => {
+      const id = parseId(req),
+        q = listQuery.parse(req.query),
+        data = await loadData(env.DB, res.locals.user.id);
+      if (!data[parentTable].some((row) => row.id === id))
+        return fail(res, 'NOT_FOUND', 'Parent record not found', 404);
+      return res.json(
+        page(
+          data[table].filter((r) => r[parentKey as keyof typeof r] === id),
+          q,
+        ),
+      );
+    });
+    app.post(`${prefix}/${path}/:id/${suffix}`, async (req, res) => {
+      const id = parseId(req),
+        body = schema.parse(req.body),
+        data = await loadData(env.DB, res.locals.user.id);
+      assert(
+        data[parentTable].some((r) => r.id === id),
+        'Parent record not found',
+      );
+      const row = record({ ...body, [parentKey]: id });
+      validateDataset({ ...data, [table]: [...data[table], row] } as Dataset);
+      await insert(env.DB, res.locals.user.id, table, row).run();
+      return res.status(201).json(row);
+    });
+    app.delete(`${prefix}/${path}/:id/${suffix}/:childId`, async (req, res) => {
+      z.object({}).strict().parse(req.body);
+      const id = parseId(req),
+        child = idSchema.parse(req.params.childId);
+      const result = await env.DB.prepare(
+        `DELETE FROM ${table} WHERE id=? AND ${parentKey}=? AND user_id=?`,
+      )
+        .bind(
+          storageId(res.locals.user.id, child),
+          storageId(res.locals.user.id, id),
+          res.locals.user.id,
+        )
+        .run();
+      if (!result.meta.changes) return fail(res, 'NOT_FOUND', 'Record not found', 404);
+      return res.json({ ok: true });
+    });
+  }
+
+  app.get(`${prefix}/export`, async (req, res) => {
+    res.set(
+      'Content-Disposition',
+      `attachment; filename="folio-backup-${now().slice(0, 10)}.json"`,
+    );
+    return res.json({
+      version: 1,
+      exported_at: now(),
+      data: await loadData(env.DB, res.locals.user.id),
+    });
+  });
+  app.get(`${prefix}/export/transactions.csv`, async (req, res) => {
+    const data = await loadData(env.DB, res.locals.user.id),
+      f = transactionQuery.parse(req.query);
+    const rows = data.transactions.filter(
+      (t) =>
+        (!f.from || t.date >= f.from) &&
+        (!f.to || t.date <= f.to) &&
+        (!f.type || t.type === f.type) &&
+        (!f.account_id || t.account_id === f.account_id || t.to_account_id === f.account_id) &&
+        (!f.category_id || t.category_id === f.category_id) &&
+        (!f.search ||
+          [t.note, ...t.tags, data.categories.find((c) => c.id === t.category_id)?.name ?? '']
+            .join(' ')
+            .toLowerCase()
+            .includes(f.search.toLowerCase())),
+    );
+    const header = [
+      'date',
+      'type',
+      'amount',
+      'currency',
+      'account',
+      'to_account',
+      'category',
+      'note',
+      'tags',
+    ];
+    const csv = [
+      header.map(escapeCsv).join(','),
+      ...rows.map((t) =>
+        [
+          t.date,
+          t.type,
+          decimalMoney(t.amount),
+          data.accounts.find((a) => a.id === t.account_id)?.currency ?? data.currency,
+          data.accounts.find((a) => a.id === t.account_id)?.name ?? '',
+          data.accounts.find((a) => a.id === t.to_account_id)?.name ?? '',
+          data.categories.find((a) => a.id === t.category_id)?.name ?? '',
+          t.note,
+          t.tags.join('|'),
+        ]
+          .map(escapeCsv)
+          .join(','),
+      ),
+    ].join('\r\n');
+    res.set('Content-Disposition', 'attachment; filename="folio-transactions.csv"');
+    return res.type('text/csv; charset=utf-8').send(`\uFEFF${csv}`);
+  });
+  app.post(`${prefix}/import`, async (req, res) => {
+    const b = importSchema.parse(req.body);
+    b.backup.data.transactions.forEach((t) => validateExpenseDate(t, res.locals.today));
+    const existing = await loadData(env.DB, res.locals.user.id),
+      currency = b.mode === 'replace' ? b.backup.data.currency : existing.currency;
+    validatePrivateLoans(b.backup.data);
+    for (const row of [...b.backup.data.private_loans, ...b.backup.data.private_repayments])
+      assert(
+        row.date <= res.locals.today,
+        'Private loan payment and opening dates must be today or earlier',
+      );
+    const expectedPrivate = new Map(privateLoanTransactions(b.backup.data).map((t) => [t.id, t]));
+    const managed = existing.transactions.filter(
+      (t) => t.personal_loan_id && t.loan_mode !== 'private',
+    );
+    const managedById = new Map(managed.map((t) => [t.id, t]));
+    for (const entry of b.backup.data.transactions.filter(
+      (t) => t.personal_loan_id || t.type.startsWith('loan_'),
+    )) {
+      const live =
+        entry.loan_mode === 'private' ? expectedPrivate.get(entry.id) : managedById.get(entry.id);
+      assert(
+        live &&
+          live.personal_loan_id === entry.personal_loan_id &&
+          live.loan_mode === entry.loan_mode &&
+          live.account_id === entry.account_id &&
+          live.type === entry.type &&
+          live.amount === entry.amount &&
+          live.date === entry.date &&
+          live.note === entry.note,
+        entry.loan_mode === 'private'
+          ? 'This backup contains private loan postings that do not match its loan history.'
+          : 'This backup contains shared loan history that does not match this workspace. Shared loans must remain on their original server and cannot be restored or changed through a private backup.',
+      );
+    }
+    // Shared records belong to both participants. A private backup cannot rewrite them.
+    const privateExisting = {
+      ...existing,
+      transactions: existing.transactions.filter((t) => !t.personal_loan_id),
+    };
+    let data = {
+      ...b.backup.data,
+      transactions: b.backup.data.transactions.filter(
+        (t) => !t.personal_loan_id && !t.type.startsWith('loan_'),
+      ),
+    };
+    if (b.mode === 'merge') {
+      data = {
+        ...data,
+        ...Object.fromEntries(
+          tables.map((t) => [
+            t,
+            [...new Map([...privateExisting[t], ...data[t]].map((r) => [r.id, r])).values()],
+          ]),
+        ),
+      };
+    }
+    // Immutable private histories can be restored on another workspace and appended locally.
+    // Restore never silently erases or rewrites an already recorded payment.
+    for (const table of privateTables) {
+      const before = new Map(existing[table].map((r) => [r.id, r]));
+      for (const row of b.backup.data[table]) {
+        const old = before.get(row.id);
+        if (old)
+          assert(
+            Object.entries(row).every(
+              ([key, value]) =>
+                key === 'status' || key === 'reversed' || old[key as keyof typeof old] === value,
+            ),
+            'This backup changes an existing private loan record. Use a correction instead',
+          );
+      }
+      Object.assign(data, {
+        [table]: [
+          ...new Map([...existing[table], ...b.backup.data[table]].map((r) => [r.id, r])).values(),
+        ],
+      });
+    }
+    const correctedLoans = new Set(
+        data.private_corrections.filter((c) => c.repayment_id === null).map((c) => c.loan_id),
+      ),
+      correctedPayments = new Set(data.private_corrections.map((c) => c.repayment_id));
+    data.private_loans = data.private_loans.map((l) => ({
+      ...l,
+      status: correctedLoans.has(l.id) ? 'reversed' : 'accepted',
+    }));
+    data.private_repayments = data.private_repayments.map((p) => ({
+      ...p,
+      reversed: correctedPayments.has(p.id),
+    }));
+    data = { ...data, currency, accounts: data.accounts.map((a) => ({ ...a, currency })) };
+    validateDataset({
+      ...data,
+      transactions: [...data.transactions, ...managed, ...privateLoanTransactions(data)],
+    });
+    const userId = res.locals.user.id;
+    const protectedRows = await env.DB.batch<{ account_id: string | null }>([
+      env.DB.prepare(
+        `SELECT DISTINCT account_id FROM personal_loan_entries WHERE user_id=?
+      UNION SELECT lender_account_id FROM personal_loans WHERE lender_id=? AND status='pending'
+      UNION SELECT borrower_account_id FROM personal_loans WHERE borrower_id=? AND status='pending'
+      UNION SELECT payer_account_id FROM personal_repayments p JOIN personal_loans l ON l.id=p.loan_id WHERE l.borrower_id=? AND p.status='pending'
+      UNION SELECT receiver_account_id FROM personal_repayments p JOIN personal_loans l ON l.id=p.loan_id WHERE l.lender_id=? AND p.status='pending'`,
+      ).bind(userId, userId, userId, userId, userId),
+      env.DB.prepare(
+        'SELECT account_id FROM private_loans WHERE user_id=? UNION SELECT account_id FROM private_repayments WHERE user_id=?',
+      ).bind(userId, userId),
+    ]);
+    const protectedIds = [
+      ...new Set(
+        protectedRows
+          .flatMap((r) => r.results)
+          .filter((r) => r.account_id)
+          .map((r) => r.account_id!),
+      ),
+    ];
+    for (const locked of protectedIds)
+      assert(
+        data.accounts.some((a) => storageId(res.locals.user.id, a.id) === locked),
+        'This backup must retain accounts used by shared loans or pending requests',
+      );
+    // D1 batch is atomic: either all deletes/upserts commit or the existing data remains.
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare('UPDATE users SET currency=? WHERE id=?').bind(currency, res.locals.user.id),
+    ];
+    if (b.mode === 'replace')
+      for (const t of [...tables].reverse().filter((t) => !privateTables.some((p) => p === t)))
+        statements.push(
+          t === 'accounts' && protectedIds.length
+            ? env.DB.prepare(
+                `DELETE FROM accounts WHERE user_id=? AND id NOT IN (SELECT value FROM json_each(?))`,
+              ).bind(res.locals.user.id, JSON.stringify(protectedIds))
+            : env.DB.prepare(`DELETE FROM ${t} WHERE user_id=?`).bind(res.locals.user.id),
+        );
+    for (const t of tables.filter((t) => !privateTables.some((p) => p === t)))
+      statements.push(
+        ...bulkInsert(
+          env.DB,
+          res.locals.user.id,
+          t,
+          [...data[t]].sort((a, b) =>
+            t === 'loan_payments'
+              ? String((a as Payment).date).localeCompare(String((b as Payment).date)) ||
+                a.created_at.localeCompare(b.created_at)
+              : 0,
+          ),
+          b.mode === 'merge' || (t === 'accounts' && protectedIds.length > 0),
+        ),
+      );
+    statements.push(
+      ...bulkInsert(
+        env.DB,
+        res.locals.user.id,
+        'private_loans',
+        data.private_loans
+          .filter((loan) => !existing.private_loans.some((l) => l.id === loan.id))
+          .map((loan) => ({ ...loan, status: 'accepted' })),
+      ),
+    );
+    const events = [
+      ...data.private_repayments
+        .filter((p) => !existing.private_repayments.some((r) => r.id === p.id))
+        .map((row) => ({ table: 'private_repayments' as const, row: { ...row, reversed: false } })),
+      ...data.private_corrections
+        .filter((p) => !existing.private_corrections.some((r) => r.id === p.id))
+        .map((row) => ({ table: 'private_corrections' as const, row })),
+    ].sort(
+      (a, b) =>
+        a.row.created_at.localeCompare(b.row.created_at) || a.row.id.localeCompare(b.row.id),
+    );
+    let eventTable: 'private_repayments' | 'private_corrections' = 'private_repayments',
+      eventRows: Row[] = [];
+    for (const event of events) {
+      if (event.table !== eventTable && eventRows.length) {
+        statements.push(...bulkInsert(env.DB, res.locals.user.id, eventTable, eventRows));
+        eventRows = [];
+      }
+      eventTable = event.table;
+      eventRows.push(event.row);
+    }
+    statements.push(...bulkInsert(env.DB, res.locals.user.id, eventTable, eventRows));
+    if (statements.length) await env.DB.batch(statements);
+    return res.json({ ok: true, records: tables.reduce((n, t) => n + data[t].length, 0) });
+  });
+  app.post(`${prefix}/import/csv`, async (req, res) => {
+    const b = z
+      .object({
+        transactions: z.array(transactionInput).min(1).max(500),
+        confirmation: z.literal('IMPORT'),
+      })
+      .strict()
+      .parse(req.body);
+    const data = await loadData(env.DB, res.locals.user.id),
+      rows = b.transactions.map((t) => record(t));
+    rows.forEach((t) => {
+      validateExpenseDate(t as Transaction, res.locals.today);
+      validateTransaction(t as Transaction, data);
+    });
+    validateDataset({ ...data, transactions: [...data.transactions, ...(rows as Transaction[])] });
+    await env.DB.batch(bulkInsert(env.DB, res.locals.user.id, 'transactions', rows));
+    return res.status(201).json({ ok: true, records: rows.length });
+  });
+
+  app.use((_req, res) => fail(res, 'NOT_FOUND', 'API route not found', 404));
+  const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (typeof err === 'object' && err !== null && 'type' in err && err.type === 'entity.too.large')
+      return fail(res, 'TOO_LARGE', 'Import exceeds 20 MB', 413);
+    if (err instanceof ZodError)
+      return fail(res, 'VALIDATION', 'Check the submitted values', 400, err.flatten());
+    if (err instanceof SyntaxError) return fail(res, 'INVALID_JSON', 'Invalid JSON request', 400);
+    if (err instanceof DomainError)
+      return fail(res, err.status === 404 ? 'NOT_FOUND' : 'VALIDATION', err.message, err.status);
+    // Never echo DB errors, request bodies, secrets, or financial records.
+    const message = err instanceof Error ? err.message : '';
+    if (/UNIQUE constraint failed: users\.email/i.test(message))
+      return fail(res, 'EMAIL_IN_USE', 'An account with this email already exists.', 409);
+    if (/personal loan currency/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'Shared loans require matching currencies. Currency cannot change while loan requests or shared loan history exist.',
+        409,
+      );
+    if (/private loan|private repayment|private correction/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'This loan record conflicts with its history, account or currency. Refresh and check the outstanding amount. Recorded loan history can only be changed through a correction.',
+        409,
+      );
+    if (/personal loan correction|personal_reversals.loan_id/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'Correct the latest confirmed repayment first. Resolve any pending repayment or correction before continuing.',
+        409,
+      );
+    if (
+      /personal repayment/i.test(message) ||
+      /personal_repayments_pending|personal_repayments.loan_id/i.test(message)
+    )
+      return fail(
+        res,
+        'CONFLICT',
+        'Repayment exceeds the outstanding amount, precedes a confirmed payment, or conflicts with a pending request. Check the accounts and resolve pending requests first.',
+        409,
+      );
+    if (/personal loan/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'This shared loan changed or its account or connection is unavailable. Refresh and resolve pending requests before continuing.',
+        409,
+      );
+    if (/constraint|UNIQUE|FOREIGN KEY|loan payment/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'This change conflicts with existing records. Check references, duplicate names, or loan payments.',
+        409,
+      );
+    return fail(res, 'INTERNAL', 'The request could not be completed', 500);
+  };
+  app.use(errorHandler);
+  return app;
+}

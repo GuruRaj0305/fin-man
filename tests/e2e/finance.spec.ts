@@ -98,7 +98,7 @@ test('adds a loan and shows the amortization schedule and prepayment', async ({ 
   await page.getByRole('button', { name: 'Record payment', exact: true }).click();
   await page.getByLabel('Payment type').selectOption('prepayment');
   await page.getByLabel('Amount', { exact: true }).fill('10000');
-  await page.getByLabel('Paid from').selectOption({ label: 'Everyday testing' });
+  await chooseChoice(page, 'Paid from', 'Everyday testing');
   await finish(page, 'Record payment');
   await expect(page.getByRole('cell', { name: 'prepayment', exact: true })).toBeVisible();
 });

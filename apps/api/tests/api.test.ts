@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { Miniflare } from 'miniflare';
 import { applyMigrations } from './database';
-import app from '../src/index';
+import { request } from './http';
 import { hashPassword, verifyPassword } from '../src/auth';
 import { tables } from '../src/data';
 import type { Backup, Account, Transaction, Payment, Holding, Dataset } from '@folio/shared';
@@ -25,7 +25,7 @@ async function req(
   body?: unknown,
   options: { cookie?: string; headers?: Record<string, string> } = {},
 ) {
-  const response = await app.request(
+  const response = await request(
     `http://localhost/api/v1${path}`,
     {
       method,
@@ -131,6 +131,42 @@ describe('authentication and security', () => {
     ).toBe(403);
     expect((await req('/auth/setup', 'POST', { password: 'short' })).status).toBe(400);
   });
+  it('returns the API error envelope for malformed JSON over HTTP', async () => {
+    const response = await request(
+      'http://localhost/api/v1/auth/setup',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' },
+        body: '{"password":',
+      },
+      env(),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: 'INVALID_JSON', message: 'Invalid JSON request' },
+    });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.has('X-Powered-By')).toBe(false);
+  });
+  it('allows JSON above 100 KB and rejects bodies above the existing 20 MB limit', async () => {
+    for (const [size, status, code] of [
+      [128 * 1024, 400, 'VALIDATION'],
+      [20 * 1024 * 1024, 413, 'TOO_LARGE'],
+    ] as const) {
+      const response = await request(
+        'http://localhost/api/v1/auth/setup',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' },
+          body: JSON.stringify({ name: 'x'.repeat(size) }),
+        },
+        env(),
+      );
+      expect(response.status).toBe(status);
+      const result = (await response.json()) as { error: { code: string } };
+      expect(result.error.code).toBe(code);
+    }
+  });
   it('locks repeated login failures in D1 and permits login after timeout', async () => {
     await setup();
     for (let n = 0; n < 5; n++)
@@ -151,7 +187,7 @@ describe('authentication and security', () => {
     expect((await req('/accounts')).status).toBe(401);
   });
   it('uses Secure, HttpOnly, Strict, host-only production cookies', async () => {
-    const r = await app.request(
+    const r = await request(
       'https://finance.example/api/v1/auth/setup',
       {
         method: 'POST',
@@ -166,8 +202,16 @@ describe('authentication and security', () => {
     );
     expect(r.status).toBe(201);
     const set = r.headers.get('set-cookie')!;
-    for (const part of ['__Host-folio_session=', 'HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/'])
+    for (const part of [
+      '__Host-folio_session=',
+      'HttpOnly',
+      'Secure',
+      'SameSite=Strict',
+      'Path=/',
+      'Max-Age=604800',
+    ])
       expect(set).toContain(part);
+    expect(set).not.toContain('Domain=');
     expect(r.headers.get('X-Frame-Options')).toBe('DENY');
   });
   it('slides idle expiry and respects absolute expiry', async () => {

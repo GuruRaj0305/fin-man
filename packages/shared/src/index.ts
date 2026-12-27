@@ -1,3 +1,5 @@
 export * from './schemas';
 export * from './calculations';
 export * from './tags';
+export * from './connections';
+export * from './private-loans';
