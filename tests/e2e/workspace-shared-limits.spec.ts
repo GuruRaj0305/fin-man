@@ -56,13 +56,16 @@ test('link cards, pay one, add another and restore individual limits', async ({ 
     animations: 'disabled',
   });
   await group.getByRole('link', { name: 'Rewards' }).click();
-  await expect(page.locator('.credit-balance strong')).toHaveText('₹200.00');
+  await expect(page.getByRole('heading', { level: 1, name: 'Rewards', exact: true })).toBeVisible();
+  const cardBalance = page.locator('.credit-detail .credit-balance');
+  await expect(cardBalance.locator('strong')).toHaveText('₹200.00');
   await page.getByRole('button', { name: 'Record payment' }).click();
   await dialog.getByRole('combobox', { name: 'Paid from' }).fill('Salary');
   await dialog.getByRole('option', { name: 'Salary bank' }).click();
   await dialog.getByLabel('Amount', { exact: true }).fill('100');
   await submit('Record payment');
-  await expect(page.locator('.credit-balance b')).toHaveText('₹600.00');
+  await expect(cardBalance.locator('strong')).toHaveText('₹100.00');
+  await expect(cardBalance.locator('b')).toHaveText('₹600.00');
   await page.getByRole('link', { name: 'Everyday cards' }).click();
   await expect(balances.locator('b')).toHaveText(['₹600.00', '₹600.00']);
   await expect(balances.filter({ hasText: '₹300.00' })).toHaveCount(1);
