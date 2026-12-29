@@ -123,6 +123,9 @@ export function Accounts() {
                 <Link className="account-name-link" to={`/accounts/${a.id}`}>
                   {a.name}
                 </Link>
+                {a.account_last_four && (
+                  <span className="muted small"> · ••{a.account_last_four}</span>
+                )}
               </h2>
               {a.flexible_cash ? (
                 <CashSummary wallet={a} />

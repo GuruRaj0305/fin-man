@@ -455,6 +455,12 @@ export function createApp(env: Env) {
       if (table === 'accounts') {
         assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
         body.currency = data.currency;
+        if (
+          (body.type === 'bank' || body.type === 'savings') &&
+          input.account_last_four === undefined &&
+          (old as Account).account_last_four
+        )
+          body.account_last_four = (old as Account).account_last_four;
         if (body.type === 'cash' && input.flexible_cash === undefined)
           body.flexible_cash = (old as Account).flexible_cash;
         // Older clients omit this field. Explicit null detaches a card.
@@ -1112,30 +1118,48 @@ export function createApp(env: Env) {
     const guard = movementGuard(data);
     const existingIds = approvedDraftIds(data);
     const setup: D1PreparedStatement[] = [];
-    const rows = approval.items.map(({ id, transaction, distinct, reference }): Transaction => {
-      assert(!distinct || approval.items.length === 1, 'Review a possible duplicate individually');
-      const row = {
-        ...transaction,
-        ...(reference && { payment_reference: reference }),
-        id: 'smart_' + id,
-        created_at: now(),
-      };
-      assert(
-        approval.items.length === 1 || row.type === 'income' || row.type === 'expense',
-        'Review transfers and refunds individually',
-      );
-      assert(!existingIds.has(row.id), 'This draft was already approved.');
-      existingIds.add(row.id);
-      assert(row.date <= res.locals.today, 'Only approve completed transactions');
-      setup.push(...prepareCash(data, 'transactions', row, userId, res.locals.today));
-      assert(
-        data.accounts.find((a) => a.id === row.account_id)?.currency === data.currency,
-        'Choose an account in the workspace currency',
-      );
-      guard(row, distinct);
-      validateTransaction(row, data);
-      return row;
-    });
+    const rows = approval.items.map(
+      ({ id, transaction, distinct, reference, accountEnding }): Transaction => {
+        assert(
+          !distinct || approval.items.length === 1,
+          'Review a possible duplicate individually',
+        );
+        const row = {
+          ...transaction,
+          ...(reference && { payment_reference: reference }),
+          id: 'smart_' + id,
+          created_at: now(),
+        };
+        assert(
+          approval.items.length === 1 || row.type === 'income' || row.type === 'expense',
+          'Review transfers and refunds individually',
+        );
+        assert(!existingIds.has(row.id), 'This draft was already approved.');
+        existingIds.add(row.id);
+        assert(row.date <= res.locals.today, 'Only approve completed transactions');
+        setup.push(...prepareCash(data, 'transactions', row, userId, res.locals.today));
+        const account = data.accounts.find((a) => a.id === row.account_id);
+        assert(account?.currency === data.currency, 'Choose an account in the workspace currency');
+        // An Android rule may predate edits made to the account on another device.
+        // Reject stale or ambiguous matches so the phone returns them to review.
+        if (accountEnding) {
+          assert(
+            (account.type === 'bank' || account.type === 'savings') &&
+              (!account.account_last_four || account.account_last_four === accountEnding) &&
+              !data.accounts.some(
+                (a) =>
+                  a.id !== account.id &&
+                  !a.archived &&
+                  (a.account_last_four === accountEnding || a.card?.last_four === accountEnding),
+              ),
+            'Review the payment account before recording.',
+          );
+        }
+        guard(row, distinct);
+        validateTransaction(row, data);
+        return row;
+      },
+    );
     validateDataset({ ...data, transactions: [...data.transactions, ...rows] });
     validateCardDates(data.accounts, rows, res.locals.today);
     await env.DB.batch([...setup, ...writeRows(env.DB, userId, 'transactions', rows)]);

@@ -70,11 +70,15 @@ test('account setup skips a flexible balance, reopens dependent steps and preser
   await start('/accounts', 'Add account');
   await tap('Bank · current');
   await dialog.getByLabel('Account name').fill('Everyday');
+  await dialog.getByLabel('Last four digits (optional)', { exact: true }).fill('0102');
   await tap('Continue');
   await tap('7');
   await tap('Change sign (±)');
   await tap('Continue');
   await save('Add account');
+  expect((await snapshot()).accounts.find((a) => a.name === 'Everyday')?.account_last_four).toBe(
+    '0102',
+  );
   expect((await snapshot()).accounts.find((a) => a.name === 'Everyday')?.opening_balance).toBe(
     -700,
   );

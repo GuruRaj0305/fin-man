@@ -275,3 +275,96 @@ it('matches references across changes of date, amount and account, including pen
   ];
   expect(reviewDrafts(drafts, db, today).every((r) => r.recorded && !r.ready)).toBe(true);
 });
+
+it('keeps the paid value on masked receipts even when OCR drops both rupee symbols', () => {
+  const db = data();
+  db.accounts[0].account_last_four = '0067';
+  for (const source of [
+    '432101XXXXXXXX67',
+    '432101 XXXXXXXX67',
+    '432101 XX XX XX XX 67',
+    '432101\nXXXXXX\n67',
+    '432101••••••••67',
+  ]) {
+    const text = `Transaction Successful
+08:09 pm on 25 Dec 2025
+Paid to
+
+Sample Cafe
+75
+BHARATPE
+.9DUMMY 123456 @fakeupi
+Banking Name
+Not Received
+Transfer Details
+Message
+Pay to BharatPe Merchant
+PhonePe Transaction ID
+T11223344556677889900
+Debited from
+${source}
+75
+UPI Ref No : 123456789012
+Powered by`;
+    for (const raw of [text, text.replaceAll('\n75', '\n₹75')]) {
+      const payment = message(raw);
+      expect(payment).toMatchObject({
+        amount: 7500,
+        party: 'Sample Cafe',
+        amounts: undefined,
+        mask: '67',
+        reference: '123456789012',
+        date: '2025-12-25',
+      });
+      const memory = emptyMemory();
+      const [draft] = suggestPayments([payment], 'screenshot', db, [], memory);
+      expect(draft).toMatchObject({
+        account: 'slice',
+        kind: 'expense',
+        note: 'Sample Cafe',
+        category: 'cat_food',
+      });
+      expect(reviewDrafts([draft], db, today)[0].ready).toBe(false);
+      learn(memory, draft);
+      expect(memory.accounts).toEqual({});
+    }
+  }
+  expect(message('Paid to Sample Cafe 75 Debited from 432101 XXXXXXXX67 75')).toMatchObject({
+    amount: 7500,
+    amounts: undefined,
+    mask: '67',
+  });
+  expect(message('Paid 1500 XX0067')).toMatchObject({ amount: 150000, mask: '0067' });
+  expect(
+    message(
+      'Transaction Successful Paid to Cafe cafe@bank Debited from 432101 XXXXXXXX67 75 UPI Ref No 123456789012',
+    ),
+  ).toMatchObject({ amount: 7500, amounts: undefined, mask: '67' });
+  expect(() => message('Debited from 432101 XX XX XX XX 67 UTR 111122223333')).toThrow(
+    /No payment amount/,
+  );
+});
+
+it('uses saved bank and card endings without guessing on collisions or contradicting an explicit ending', () => {
+  const db = data();
+  db.accounts[0].account_last_four = '0067';
+  db.accounts[1].account_last_four = '7167';
+  const memory = emptyMemory();
+  memory.accounts['0067'] = 'hdfc';
+  const suggest = (s: string) => suggestPayments([message(s)], 'text', db, [], memory)[0];
+  expect(suggest('Paid ₹75 to Cafe debited from Account ending in 0067').account).toBe('slice');
+  expect(suggest('Paid ₹75 to Cafe debited from XXXX67').account).toBe('');
+  expect(suggest('Paid ₹75 to Cafe from XX2345').account).toBe('');
+  expect(suggest('Paid ₹1000 from card •••• 1234').account).toBe('visa');
+  expect(suggest('Paid ₹75 to Cafe using 432101XXXXXX34').account).toBe('visa');
+  db.accounts[1].account_last_four = '1234';
+  expect(suggest('Paid ₹75 to Cafe from XX1234').account).toBe('');
+  db.accounts[1].archived = true;
+  expect(suggest('Paid ₹75 to Cafe from XX1234').account).toBe('visa');
+  expect(suggest('Paid ₹75 to Cafe from XX67').account).toBe('slice');
+  expect(suggest('Paid ₹75 to Cafe from XX67').warning).toContain('Only the last 2');
+  expect(suggest('Paid ₹75 to Cafe from A/c XX0067. Ref 123456')).toMatchObject({
+    account: 'slice',
+    reference: '123456',
+  });
+});

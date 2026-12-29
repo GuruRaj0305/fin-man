@@ -20,7 +20,8 @@ final class PaymentAlert {
           "(?i)(?:₹|\\bINR|\\bRs\\.?)\\s*((?:[0-9]{1,3}(?:,[0-9]{2,3})*,[0-9]{3}|[0-9]+)(?:\\.[0-9]{1,2})?)(?![0-9]|[.,][0-9])");
   private static final Pattern MASK =
       Pattern.compile(
-          "(?i)(?:[x*•]{2,}\\s*|\\b(?:a/c|ac|account|card|ending)(?:\\s+(?:ending|in|with|no\\.?))*\\s*[:#-]?\\s*[x*•]*)([0-9]{4})\\b");
+          "(?i)(?:(?:[x*•●×]["
+              + " -]*){2,24}([0-9]{2,4})|\\b(?:a/c|acct?|account|card|ending)(?:\\s+(?:ending|in|with|no\\.?))*\\s*[:#.-]?\\s*[x*•●×]?\\s*([0-9]{4}))\\b");
   private static final Pattern OUT =
       Pattern.compile(
           "(?i)\\b(paid|debited|spent|sent|withdrawn|withdrawal|transferred|purchased)\\b");
@@ -114,8 +115,15 @@ final class PaymentAlert {
     if (incoming == outgoing) return null;
     String direction = incoming ? "in" : "out";
     Matcher account = MASK.matcher(parts[0]);
-    String mask = account.find() ? account.group(1) : "";
-    boolean ambiguous = account.find();
+    String mask = "";
+    boolean ambiguous = false;
+    if (account.find()) {
+      mask = account.group(1) != null ? account.group(1) : account.group(2);
+      if (account.find()) {
+        mask = "";
+        ambiguous = true;
+      }
+    }
     Matcher parties = PARTY.matcher(parts[0]);
     String merchant = "";
     while (parties.find()) {
@@ -140,7 +148,7 @@ final class PaymentAlert {
         !ambiguous
             && !repeated
             && !"".equals(reference)
-            && !mask.isEmpty()
+            && mask.length() == 4
             && classification.isEmpty()
             && !merchant.isEmpty()
             && !parts[0].contains("@");

@@ -139,6 +139,7 @@ public final class Sync extends JobService {
                         new JSONObject()
                             .put("id", id)
                             .put("reference", event.opt("reference"))
+                            .put("accountEnding", event.getString("mask"))
                             .put("transaction", tx)));
     String endpoint = Vault.ORIGIN + "/api/v1/activity/approve";
     String cookies = CookieManager.getInstance().getCookie(endpoint);

@@ -24,7 +24,17 @@ const entry = transactionInput.extend({
 export const approvalInput = identity
   .extend({
     items: z
-      .array(draft.extend({ transaction: entry }).strict())
+      .array(
+        draft
+          .extend({
+            transaction: entry,
+            accountEnding: z
+              .string()
+              .regex(/^\d{4}$/)
+              .optional(),
+          })
+          .strict(),
+      )
       .min(1)
       .max(500),
   })

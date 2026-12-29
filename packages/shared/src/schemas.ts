@@ -104,6 +104,7 @@ export const cardLimitInput = limitTerms.extend({
 });
 export const cardLimitSchema = limitTerms.extend(base);
 export type CardLimit = z.infer<typeof cardLimitSchema>;
+const lastFour = z.string().regex(/^(?:[0-9]{4})?$/);
 export const cardTerms = z
   .object({
     credit_limit: positiveMinor,
@@ -111,10 +112,7 @@ export const cardTerms = z
     statement_day: cardDay,
     due_day: cardDay,
     opening_date: dateSchema,
-    last_four: z
-      .string()
-      .regex(/^(?:[0-9]{4})?$/)
-      .default(''),
+    last_four: lastFour.default(''),
   })
   .strict();
 export type CardTerms = z.infer<typeof cardTerms>;
@@ -123,6 +121,7 @@ export const accountInput = z
     name: text,
     type: z.enum(['savings', 'bank', 'cash', 'loan', 'investment', 'credit_card']),
     card: cardTerms.optional(),
+    account_last_four: lastFour.optional(),
     opening_balance: signedMinor.default(0),
     flexible_cash: z.boolean().default(false),
     currency: z

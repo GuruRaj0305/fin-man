@@ -85,6 +85,7 @@ export function decode(table: Table, row: Row, userId: number): Row {
       if (typeof row[key] === 'string') row[key] = row[key].slice(`${userId}:`.length);
   if (table === 'accounts' || table === 'categories') row.archived = !!row.archived;
   if (table === 'accounts') {
+    if (row.account_last_four == null) delete row.account_last_four;
     row.rate_estimated = !!row.rate_estimated;
     row.flexible_cash = !!row.flexible_cash;
     if (row.credit_limit != null) {
@@ -121,7 +122,7 @@ export async function loadData(db: D1Database, userId: number): Promise<Dataset>
     ...tables.map((t) => {
       const sql =
         t === 'accounts'
-          ? 'SELECT a.*, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four, c.limit_id FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id WHERE a.user_id=?'
+          ? 'SELECT a.*, e.last_four AS account_last_four, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four, c.limit_id FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id LEFT JOIN account_endings e ON e.account_id=a.id WHERE a.user_id=?'
           : t === 'transactions'
             ? 'SELECT t.*, r.id AS refund_id, pr.reference AS payment_reference FROM transactions t LEFT JOIN card_refunds r ON t.id=r.id LEFT JOIN payment_references pr ON pr.movement_id=t.id AND pr.user_id=t.user_id WHERE t.user_id=?'
             : t === 'investment_entries' || t === 'loan_collections'
@@ -265,9 +266,10 @@ export function writeRows(
 ) {
   if (!rows.length) return [];
   const ledger = rows.map((row) => {
-    if ('payment_reference' in row) {
+    if ('payment_reference' in row || 'account_last_four' in row) {
       row = { ...row };
       delete row.payment_reference;
+      delete row.account_last_four;
     }
     if (table === 'accounts' && row.card) {
       const base = { ...row, type: 'investment' } as Row;
@@ -288,6 +290,36 @@ export function writeRows(
   // Chunk to keep JSON values under D1's binding limit even on large restores.
   for (let start = 0; start < rows.length; start += 5000) {
     const chunk = rows.slice(start, start + 5000);
+    if (table === 'accounts') {
+      // Omitted values in older backups and clients leave existing endings alone.
+      const endings = chunk
+        .filter((r) => r.account_last_four !== undefined)
+        .map((r) => [storageId(userId, String(r.id)), r.account_last_four]);
+      if (endings.length) {
+        const json = JSON.stringify(endings);
+        if (upsert)
+          writes.push(
+            db
+              .prepare(
+                `DELETE FROM account_endings WHERE account_id IN (
+             SELECT a.id FROM json_each(?) j CROSS JOIN accounts a
+             ON a.id=json_extract(j.value,'$[0]') WHERE a.user_id=?
+           )`,
+              )
+              .bind(json, userId),
+          );
+        writes.push(
+          db
+            .prepare(
+              `INSERT INTO account_endings (account_id,last_four)
+           SELECT a.id,json_extract(j.value,'$[1]') FROM json_each(?) j CROSS JOIN accounts a
+           ON a.id=json_extract(j.value,'$[0]') WHERE a.user_id=? AND a.type IN ('bank','savings')
+           AND json_extract(j.value,'$[1]')<>''`,
+            )
+            .bind(json, userId),
+        );
+      }
+    }
     if (upsert)
       writes.push(
         db
@@ -400,6 +432,10 @@ export function prepareLoan(a: Account, today: string) {
 }
 
 export function validateAccount(a: Account, data: Dataset, updating = false) {
+  assert(
+    a.account_last_four === undefined || a.type === 'bank' || a.type === 'savings',
+    'Account endings apply only to bank and savings accounts',
+  );
   assert(!a.flexible_cash || a.type === 'cash', 'Flexible tracking is only available for cash');
   try {
     const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: a.currency });

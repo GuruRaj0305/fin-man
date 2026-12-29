@@ -8,7 +8,7 @@ import {
   type Dataset,
   type Transaction,
 } from '@folio/shared';
-import type { Payment, Source } from './parse';
+import { accountEnding, type Payment, type Source } from './parse';
 import type { Alert } from './companion';
 
 type LoanCandidate = {
@@ -117,25 +117,33 @@ function shortNote(text: string) {
     .slice(0, 48)
     .trim();
 }
-function suffix(text: string) {
-  return (
-    text.match(
-      /(?:[x*•]{1,}|\b(?:card|a\/c|acct?|account|ending)(?:\s+(?:no|ending|in|with))?\.?\s*[:#-]?\s*)(\d{4})\b/i,
-    )?.[1] ?? ''
+export function savedEnding(a: Account) {
+  return a.card?.last_four || a.account_last_four || '';
+}
+export function accountLabel(a: Account) {
+  const last = savedEnding(a);
+  return last ? a.name + ' · ••' + last : a.name;
+}
+function byEnding(accounts: Account[], digits: string, memory: Memory) {
+  if (!digits) return;
+  const candidates = accounts.filter((a) => a.type !== 'cash' && savedEnding(a).endsWith(digits));
+  // Partial endings are suggestions only. Never learn or infer a two-digit rule.
+  if (candidates.length || digits.length !== 4) return only(candidates);
+  return only(
+    accounts.filter(
+      (a) =>
+        a.type !== 'cash' &&
+        !savedEnding(a) &&
+        (a.id === memory.accounts[digits] || a.name.endsWith(digits)),
+    ),
   );
 }
 function findAccount(accounts: Account[], value: string, memory: Memory) {
   if (!value) return;
   const direct = only(accounts.filter((a) => a.id === value || norm(a.name) === norm(value)));
-  if (direct) return direct;
-  const last = suffix(value) || value.match(/\d{4}$/)?.[0];
-  if (last)
-    return only(
-      accounts.filter(
-        (a) =>
-          a.id === memory.accounts[last] || a.card?.last_four === last || a.name.endsWith(last),
-      ),
-    );
+  return (
+    direct ?? byEnding(accounts, accountEnding(value) || value.match(/\d{4}$/)?.[0] || '', memory)
+  );
 }
 export function activeAccounts(data: Dataset) {
   return data.accounts.filter(
@@ -168,7 +176,8 @@ export function suggestPayments(
     const text = norm(raw);
     // Statement narration often includes a counterparty's account number.
     const mask =
-      suffix(p.account || (source === 'statement' ? '' : raw)) ||
+      p.mask ||
+      accountEnding(p.account || (source === 'statement' ? '' : raw)) ||
       p.account?.match(/\d{4}$/)?.[0] ||
       '';
     const cash = accounts.filter((a) => a.type === 'cash');
@@ -185,7 +194,7 @@ export function suggestPayments(
       );
     const known =
       accounts.find((a) => a.id === selected) ?? findAccount(accounts, p.account ?? '', memory);
-    const masked = mask ? findAccount(accounts, mask, memory) : undefined;
+    const masked = byEnding(accounts, mask, memory);
     const transfer =
       atm ||
       cardPayment ||
@@ -197,7 +206,7 @@ export function suggestPayments(
         named.some((a) => a.id !== (known ?? masked)?.id) &&
         /\b(?:transfer|imps|neft)\b/.test(text));
     const bank = accounts.filter((a) => !a.card && a.type !== 'cash');
-    const inferred = known ?? masked ?? (transfer ? named[0] : only(named));
+    const inferred = known ?? masked ?? (mask ? undefined : transfer ? named[0] : only(named));
     const incoming = p.direction === 'in';
     let kind: Kind = transfer
       ? 'transfer'
@@ -206,7 +215,7 @@ export function suggestPayments(
         : incoming
           ? 'income'
           : 'expense';
-    const note = p.party || shortNote(raw);
+    const note = p.party || shortNote(raw.replace(/\bXX\d{2,4}\b/gi, ' '));
     const merchant = historyKey(note);
     const key = kind + '/' + merchant;
     const prior = merchant ? history.get(key) : undefined;
@@ -285,6 +294,9 @@ export function suggestPayments(
       only(cats.filter((c) => mentions(raw, c.name)))?.id ??
       '';
     const warning =
+      (mask && mask.length < 4
+        ? 'Only the last ' + mask.length + ' digits are visible. Confirm the payment account.'
+        : '') ||
       p.warning ||
       (source === 'screenshot'
         ? 'Check the amount and date read from the image.'
@@ -325,7 +337,7 @@ export function suggestPayments(
 
 export function learn(memory: Memory, d: Draft) {
   if (
-    d.mask &&
+    d.mask.length === 4 &&
     d.account &&
     d.account !== CASH_SHORTCUT &&
     d.kind !== 'transfer' &&

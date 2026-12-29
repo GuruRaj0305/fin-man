@@ -82,7 +82,7 @@ public final class Payments extends NotificationListenerService {
                 .put("mask", p.mask)
                 .put("eligible", p.eligible);
         if (Vault.rule(space, event) != null) event.put("auto", true);
-        if (p.balance >= 0 && !p.mask.isEmpty())
+        if (p.balance >= 0 && p.mask.length() == 4)
           space
               .getJSONObject("balances")
               .put(

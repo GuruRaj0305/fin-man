@@ -9,6 +9,11 @@ public final class PaymentAlertTest {
     assert p != null && p.amount == 12345050 && p.balance == 900000;
     assert p.direction.equals("out") && p.mask.equals("8123") && p.eligible;
     assert p.description.equals("Swiggy");
+    PaymentAlert partial = PaymentAlert.parse("Paid INR 75 to Cafe from 432101 XXXXXXXX67");
+    assert partial.amount == 7500 && partial.mask.equals("67") && !partial.eligible;
+    PaymentAlert full = PaymentAlert.parse("Paid INR 75 to Cafe from card ending in 0067");
+    assert full.mask.equals("0067") && full.eligible;
+    assert PaymentAlert.parse("Paid ₹75 to Cafe from XX0067 to XX1267").mask.isEmpty();
     assert "001234567890"
         .equals(
             PaymentAlert.parse(

@@ -114,6 +114,8 @@ export function AccountDialog({
           type,
           currency,
           flexible_cash: type === 'cash' && flexible,
+          account_last_four:
+            type === 'bank' || type === 'savings' ? str(f, 'account_last_four') : undefined,
           opening_balance:
             type === 'cash' && flexible
               ? existing?.type === 'cash'
@@ -170,6 +172,23 @@ export function AccountDialog({
             }
           />
         </Field>
+        {(type === 'bank' || type === 'savings') && (
+          <Field
+            label="Last four digits (optional)"
+            hint="Helps Smart Add match payments. Enter only the last four digits of your account."
+          >
+            <input
+              name="account_last_four"
+              aria-label="Last four digits (optional)"
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="[0-9]{4}"
+              maxLength={4}
+              placeholder="e.g. 0123"
+              defaultValue={existing?.account_last_four}
+            />
+          </Field>
+        )}
       </Step>
       {!loan && !card && !existing?.card && (
         <PickStep
@@ -443,7 +462,9 @@ export function TransactionDialog({
     accountType: a.type,
     label: a.card
       ? a.name + ' · Card' + (a.card.last_four ? ' ••' + a.card.last_four : '')
-      : a.name,
+      : a.account_last_four
+        ? a.name + ' · ••' + a.account_last_four
+        : a.name,
   });
   const choicesValid =
     dateSchema.safeParse(date).success &&

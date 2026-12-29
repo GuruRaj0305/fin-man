@@ -6,6 +6,7 @@ export type Payment = {
   reference?: string;
   amounts?: number[];
   party?: string;
+  mask?: string;
   amount: number;
   date: string;
   direction: 'in' | 'out' | '';
@@ -105,6 +106,42 @@ function referenceOf(text: string) {
   }
 }
 
+// In a receipt the issuer prefix and the final visible digits belong to
+// one identifier. OCR often inserts spaces, dashes or a line break around Xs.
+const amountBefore = new RegExp(
+  '(?:' + token + '|\\b(?:paid|spent|sent|received|debited|credited|amount))' + '\\s*$',
+  'i',
+);
+const maskedNumber = /(?:\b\d{4,8}[\s-]*)?(?:[x*•●×][ \t-]*){2,24}\s*(\d{2,4})\b/gi;
+function normalizeMasks(raw: string) {
+  return raw.replace(maskedNumber, (whole: string, ending: string, offset: number) => {
+    const prefix = whole.match(/^\d+/)?.[0];
+    // Never swallow an explicit amount that happens to precede a masked account.
+    const money = prefix && amountBefore.test(raw.slice(0, offset));
+    return (money ? prefix + ' ' : '') + 'XX' + ending;
+  });
+}
+
+export function accountEnding(text: string) {
+  return readEnding(normalizeMasks(text));
+}
+function readEnding(normalized: string) {
+  const masked = /\bXX(\d{2,4})\b/gi;
+  const labelled =
+    /\b(?:card|a\/c|acct?|account|ending)(?:\s+(?:no\.?|ending|in|with))*\s*[:#.-]?\s*(?:[x*•●×]\s*)?(\d{4})\b/gi;
+  function unique(value: string) {
+    const digits = new Set(Array.from(value.matchAll(masked), (m) => m[1]));
+    for (const m of value.matchAll(labelled)) digits.add(m[1]);
+    if (digits.size > 1) return '';
+    return digits.values().next().value;
+  }
+  // A counterparty may also have masked digits. Prefer the explicitly debited side.
+  const debit = normalized.match(
+    /\b(?:debited from|paid (?:from|using)|charged to)\b\s*[:-]?\s*([^\n]{0,65})/i,
+  );
+  return (debit && unique(debit[1])) ?? unique(normalized) ?? '';
+}
+
 // Preserve line boundaries while looking for the payee. Stop before receipt
 // controls, payment metadata or the sender's account.
 function paymentParty(text: string, side: Payment['direction']) {
@@ -115,8 +152,9 @@ function paymentParty(text: string, side: Payment['direction']) {
   for (const m of text.matchAll(prefix)) {
     const candidate = text
       .slice(m.index! + m[0].length)
+      .replace(/^[A-Z]{1,2}\s*\n\s*(?=[A-Z][a-z])/, '')
       .split(
-        /[\n\r|,;:!?₹@/()]|\s(?:via|using|for|on|by|to|from|at|inr|rs\.?|upi|bank account|a\/c|account|card|ref(?:erence)?|transaction|utr|rrn|txn|paid|sent|debited|credited|payment|completed|successful|cashback|avl|balance|xx+\d*|[0-9])\b/i,
+        /[\n\r|,;:!?₹@/()]|\s(?:via|using|for|on|by|to|from|at|inr|rs\.?|upi|bank account|a\/c|account|card|ref(?:erence)?|transaction|utr|rrn|txn|paid|sent|debited|credited|payment|completed|successful|cashback|avl|balance|xx+\d*|\d+(?:\.\d+)?)\b/i,
       )[0]
       .replace(/[.\s-]+$/g, '')
       .trim();
@@ -139,7 +177,7 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   // Filter status bar percentages and promotional lines before classifying
   // direction. A cashback banner must not turn an expense into an income.
   const hasPayment = /\b(paid|sent|debited|spent|transferred|payment successful)\b/i.test(input);
-  let body = input.replace(/\b\d{1,3}\s*%/g, ' ');
+  let body = normalizeMasks(input).replace(/\b\d{1,3}\s*%/g, ' ');
   if (hasPayment) {
     // Strip labelled promotions first, so "Paid ₹350 ⋯ Cashback ₹75" keeps ₹350.
     body = body
@@ -149,6 +187,7 @@ export function parsePayment(input: string, today: string, currency: string): Pa
       )
       .replace(/(?:₹|rs\.?|inr)\s*[\d,.]+[ \t]+(?:cashback|reward|discount)\b/gi, ' ');
   }
+  const mask = readEnding(body);
   const text = body.replace(/\s+/g, ' ').trim();
   // Never interpret available balance, limit or a UPI reference as the amount.
   const main = text.split(
@@ -158,7 +197,15 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   const amounts = Array.from(main.matchAll(moneyPattern));
   if (amounts.length !== Array.from(main.matchAll(new RegExp(token + '\\s*(?=\\d)', 'ig'))).length)
     throw new Error('Check the amount and its decimal places.');
-  const withoutIds = main
+  // Without a currency glyph, use the paid-to section of a completed receipt.
+  // Its transfer details include UPI handles, references and masked numbers.
+  const section = body.match(
+    /\bpaid to\b([\s\S]+?)\b(?:banking name|transfer details|debited from)\b/i,
+  )?.[1];
+  const receipt = !!section && /\b(?:transaction|payment) successful\b/i.test(body);
+  const withoutIds = (receipt ? section : main)
+    .replace(/\bXX\d{2,4}\b/gi, ' ')
+    .replace(/(?:^|\n)[^\n]*@[^\n]*/g, (line) => (receipt && section?.includes('\n') ? ' ' : line))
     .replace(datePattern, ' ')
     .replace(
       /\b(?:upi\s*)?(?:ref(?:erence)?|utr|rrn|transaction|txn|order)\s*(?:id|number|no)?[\s.:#-]+[a-z0-9_-]{4,}/gi,
@@ -174,6 +221,15 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   const plain = Array.from(
     withoutIds.matchAll(new RegExp('(?<![\\w.,])(' + number + ')(?!\\w|[.,]\\d)', 'g')),
   ).filter((m) => m[1].length <= 14);
+  // If the scanner lost the payee row, the debit line may still show
+  // the value immediately after the mask. Never use the issuer prefix.
+  if (receipt && !amounts.length && !plain.length) {
+    const debit = new RegExp(
+      String.raw`\bdebited from\s*[:-]?\s*XX\d{2,4}\s+(${number})(?!\w|[.,]\d)`,
+      'i',
+    ).exec(body);
+    if (debit) plain.push(debit);
+  }
   const matches = amounts.length ? amounts : plain;
   if (!matches.length)
     throw new Error('No payment amount found. Try “Paid ₹350 to Swiggy” or edit the text.');
@@ -194,6 +250,7 @@ export function parsePayment(input: string, today: string, currency: string): Pa
     date,
     direction: side,
     reference,
+    mask,
     party: paymentParty(body, side),
     amounts: options.length > 1 ? options : undefined,
     warning:

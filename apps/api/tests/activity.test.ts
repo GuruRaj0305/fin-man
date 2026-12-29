@@ -170,3 +170,65 @@ it('keeps identical IDs independent across users', async () => {
   const data = await member.data<Dataset>('/snapshot');
   expect(data.transactions).toMatchObject([{ amount: 777, payment_reference: reference }]);
 });
+
+it('returns automatic payments to review when a saved ending changes or becomes ambiguous', async () => {
+  const { user, bank, approve, row, snapshot } = await workspace();
+  const auto = (accountEnding: string) => approve([{ ...row(), accountEnding }]);
+  await user.data('/accounts/' + bank.id, 'PUT', {
+    name: 'Bank',
+    type: 'bank',
+    account_last_four: '0067',
+  });
+  expect((await auto('67')).status).toBe(400);
+  expect((await auto('9067')).status).toBe(400);
+  const other = await user.data<Account>('/accounts', 'POST', {
+    name: 'Other',
+    type: 'savings',
+    account_last_four: '0067',
+  });
+  expect((await auto('0067')).status).toBe(400);
+  expect((await snapshot()).transactions).toHaveLength(0);
+  await user.data('/accounts/' + other.id, 'DELETE');
+  expect((await auto('0067')).status).toBe(201);
+});
+
+it('stores only four bank digits per user, keeps leading zeroes and supports editing, clearing and restore', async () => {
+  const { user, bank, snapshot } = await workspace();
+  const path = '/accounts/' + bank.id;
+  const edit = (account_last_four?: string, type = 'bank') =>
+    user.request(path, 'PUT', { name: 'Everyday', type, account_last_four });
+  for (const invalid of ['67', '00000', '1x34', '1234567812345678'])
+    expect((await edit(invalid)).status).toBe(400);
+  expect((await edit('0067', 'cash')).status).toBe(400);
+  expect((await edit('0067')).status).toBe(200);
+  expect((await edit()).status).toBe(200);
+  const savings = await user.data<Account>('/accounts', 'POST', {
+    type: 'savings',
+    name: 'Savings',
+    account_last_four: '0067',
+  });
+  const saved = async () => (await snapshot()).accounts.find((a) => a.id === bank.id);
+  expect((await saved())?.account_last_four).toBe('0067');
+  const backup = await user.data('/export');
+  expect((await edit('')).status).toBe(200);
+  expect((await saved())?.account_last_four).toBeUndefined();
+  for (const mode of ['merge', 'replace']) {
+    await user.data('/import', 'POST', { mode, backup, confirmation: mode.toUpperCase() });
+    expect((await saved())?.account_last_four).toBe('0067');
+  }
+  const member = client(db);
+  await member.data('/auth/register', 'POST', memberCredentials);
+  expect((await member.data<Dataset>('/snapshot')).accounts).toHaveLength(0);
+  await member.data('/import', 'POST', { mode: 'replace', backup, confirmation: 'REPLACE' });
+  await member.data(path, 'PUT', { type: 'bank', name: 'Member', account_last_four: '4567' });
+  expect((await saved())?.account_last_four).toBe('0067');
+  await user.data('/accounts/' + savings.id, 'DELETE');
+  expect(
+    await db
+      .prepare('SELECT count(*) AS n FROM account_endings WHERE account_id=?')
+      .bind(savings.id)
+      .first('n'),
+  ).toBe(0);
+  expect((await edit(undefined, 'cash')).status).toBe(200);
+  expect((await saved())?.account_last_four).toBeUndefined();
+});

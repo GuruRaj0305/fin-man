@@ -17,14 +17,14 @@ import { Capture, SmartActions } from './Capture';
 import { useInbox } from './inbox';
 import { CompanionPanel } from './Companion';
 import { ReviewPayment } from './PaymentReview';
-import { emptyMemory, kinds, reviewDrafts, type Draft } from './suggest';
+import { accountLabel, emptyMemory, kinds, reviewDrafts, type Draft } from './suggest';
 import './smart.css';
 
 type Review = ReturnType<typeof reviewDrafts>[number];
 function accountName(data: Dataset, id: string) {
-  return id === CASH_SHORTCUT
-    ? 'New cash wallet'
-    : (data.accounts.find((a) => a.id === id)?.name ?? 'Choose account');
+  if (id === CASH_SHORTCUT) return 'New cash wallet';
+  const account = data.accounts.find((a) => a.id === id);
+  return account ? accountLabel(account) : 'Choose account';
 }
 function describe(data: Dataset, d: Draft) {
   const a = accountName(data, d.account);

@@ -197,6 +197,7 @@ export function CompanionPanel() {
         );
         if (
           !bank ||
+          (bank.account_last_four && bank.account_last_four !== mask) ||
           b.date !== today() ||
           phone.scheduled ||
           accountBalance(bank, data.transactions) === b.amount

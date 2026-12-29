@@ -13,7 +13,15 @@ import { useWorkspace } from '../App';
 import { displayDate, today } from '../lib';
 import { Dialog, Field, Money } from '../components/ui';
 import { AmountPad, ChoiceIcon, DateShortcuts, EntryProgress } from '../components/QuickControls';
-import { activeAccounts, createReviewer, kinds, type Draft, type Kind } from './suggest';
+import {
+  accountLabel as paymentAccountLabel,
+  savedEnding,
+  activeAccounts,
+  createReviewer,
+  kinds,
+  type Draft,
+  type Kind,
+} from './suggest';
 import { send, usePhone } from './companion';
 
 type Step =
@@ -154,13 +162,17 @@ export function ReviewPayment({
     (a) => kind === 'expense' || (kind === 'refund' ? !!a.card : !a.card),
   );
   const accounts: Choice[] = sourcesList.map((a) => ({
-    label: a.name,
+    label: paymentAccountLabel(a),
     value: a.id,
     accountType: a.type,
   }));
+  // Bring possible matches to the top. Leave every eligible choice available for correction.
+  const matches = draft.mask ? sourcesList.filter((a) => savedEnding(a).endsWith(draft.mask)) : [];
+  const matchingIds = new Set(matches.map((a) => a.id));
+  accounts.sort((a, b) => Number(matchingIds.has(b.value)) - Number(matchingIds.has(a.value)));
   const destinations: Choice[] = choices
     .filter((a) => a.id !== account)
-    .map((a) => ({ label: a.name, value: a.id, accountType: a.type }));
+    .map((a) => ({ label: paymentAccountLabel(a), value: a.id, accountType: a.type }));
   if (offerCash) {
     const wallet = {
       value: CASH_SHORTCUT,
@@ -242,6 +254,8 @@ export function ReviewPayment({
   const alert = draft.notification;
   const canLearn =
     alert?.eligible &&
+    alert.mask.length === 4 &&
+    !choices.some((a) => a.id !== account && savedEnding(a) === alert.mask) &&
     !alert.needsReview &&
     phone?.access &&
     phone.enabled &&
@@ -249,7 +263,12 @@ export function ReviewPayment({
     !review.duplicate &&
     alert.amount === draft.amount &&
     kind === (alert.direction === 'in' ? 'income' : 'expense') &&
-    choices.some((a) => a.id === account && ['bank', 'savings'].includes(a.type));
+    choices.some(
+      (a) =>
+        a.id === account &&
+        ['bank', 'savings'].includes(a.type) &&
+        (!savedEnding(a) || savedEnding(a) === alert.mask),
+    );
   const labels: Partial<Record<Step, [string, string]>> = {
     amount: ['Amount', decimalMoney(draft.amount)],
     kind: ['Record as', kinds[kind]],
@@ -453,6 +472,15 @@ export function ReviewPayment({
           </div>
         )}
         {!done && <h3 className="payment-question">{questions[step]}</h3>}
+        {step === 'account' && draft.mask && (
+          <p className="hint">
+            {matches.length > 1
+              ? 'Several accounts or cards end in ' + draft.mask + '. Choose the one you used.'
+              : !matches.length
+                ? 'No saved ending matched. Add the last four digits in Accounts or Credit cards for future matches.'
+                : 'Check the ending before continuing.'}
+          </p>
+        )}
         {step === 'amounts' && (
           <>
             <section className="quick-accounts">
