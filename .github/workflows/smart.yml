@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: bash android/build.sh
+      - run: bash android/build.sh --test-device
       - name: Install and launch on a disposable Android emulator
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -122,7 +122,20 @@ jobs:
           else
             echo "Skipped because a newer smart commit exists." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Deploy Smart Worker and Pages without database changes
+      # A one-off opt-in bound to the approved commit in the smart environment.
+      # Stage only 0013 so this can never apply other pending D1 migrations.
+      - name: Apply the approved payment reference table
+        if: steps.release.outputs.current == 'true' && github.sha == vars.FOLIO_REFERENCE_MIGRATION_SHA
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_LOG_PATH: ${{ runner.temp }}/wrangler-reference.log
+        run: |
+          mkdir -p .local/reference-release/migrations
+          cp apps/api/wrangler.smart.toml .local/reference-release/wrangler.toml
+          cp apps/api/migrations/0013_payment_references.sql .local/reference-release/migrations/
+          node scripts/worker.mjs d1 migrations apply DB --remote --config ../../.local/reference-release/wrangler.toml
+      - name: Check database compatibility and deploy Smart Worker and Pages
         if: steps.release.outputs.current == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -130,6 +143,8 @@ jobs:
           WRANGLER_LOG_PATH: ${{ runner.temp }}/wrangler-smart.log
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || exit 1
+          node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
+            --command 'SELECT user_id,reference,movement_id,collection_id,investment_id FROM payment_references LIMIT 0'
           node scripts/worker.mjs deploy --config wrangler.smart.toml --name folio-finance-smart-api
           cd .local/smart-pages
           node ../../node_modules/wrangler/bin/wrangler.js pages deploy dist \

@@ -162,6 +162,15 @@ export const cashLossInput = z
     note: z.string().trim().max(1000).default(''),
   })
   .strict();
+// Keep leading zeroes. Never accept arbitrary receipt text or account handles.
+export const paymentReferenceSchema = z
+  .string()
+  .trim()
+  .min(6)
+  .max(64)
+  .regex(/^(?=.*[0-9])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/)
+  .transform((s) => s.toUpperCase());
+const referenceField = { payment_reference: paymentReferenceSchema.optional() };
 export const transactionInput = z
   .object({
     date: dateSchema,
@@ -194,6 +203,7 @@ export const transactionTypes = [
 export const transactionSchema = transactionInput
   .extend({
     ...base,
+    ...referenceField,
     type: z.enum(transactionTypes),
     personal_loan_id: idSchema.optional(),
     for_loan_id: idSchema.optional(),
@@ -217,7 +227,11 @@ export const collectionInput = z
     note: z.string().trim().max(500).default(''),
   })
   .strict();
-export const collectionSchema = collectionInput.extend({ ...base, loan_id: idSchema });
+export const collectionSchema = collectionInput.extend({
+  ...base,
+  ...referenceField,
+  loan_id: idSchema,
+});
 export const paymentInput = z
   .object({
     date: dateSchema,
@@ -267,7 +281,7 @@ export const entryInput = z
       .default(null),
   })
   .strict();
-export const entrySchema = entryInput.extend({ ...base, holding_id: idSchema });
+export const entrySchema = entryInput.extend({ ...base, ...referenceField, holding_id: idSchema });
 export const valuationInput = z.object({ date: dateSchema, value: minor }).strict();
 export const valuationSchema = valuationInput.extend({ ...base, holding_id: idSchema });
 export const goalInput = z

@@ -151,6 +151,8 @@ final class Vault {
     return new JSONObject()
         .put("owner", owner)
         .put("access", allowed)
+        .put("connected", Payments.connected)
+        .put("lastDetected", space.optLong("lastDetected"))
         .put("enabled", owner.equals(active()))
         .put("pending", pending)
         .put("scheduled", scheduled)

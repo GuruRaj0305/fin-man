@@ -127,7 +127,7 @@ export function TransactionList({
             <Search size={17} />
             <input
               aria-label="Search transactions"
-              placeholder="Search notes, tags, categories…"
+              placeholder="Search notes, tags, categories, transaction IDs…"
               value={search}
               onChange={(e) => update(setSearch, e.target.value)}
             />

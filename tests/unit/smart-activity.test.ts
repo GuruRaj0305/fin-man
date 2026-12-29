@@ -204,3 +204,74 @@ it('keeps a shared loan collection separate from the matching lender payment and
   expect(incoming.issue).toMatch(/shared loan/);
   expect(outgoing).toMatchObject({ issue: '', duplicate: '', ready: false });
 });
+
+it('extracts concise counterparties and separates receipt numbers from payment amounts', () => {
+  const [receipt] = suggestPayments(
+    [
+      message(
+        '75%\nPayment successful\nPaid to Green Corner\n350.00\n25 Dec 2025\nUPI transaction ID\n001234567891\nShare receipt\nPay again',
+      ),
+    ],
+    'screenshot',
+    data(),
+    [],
+    emptyMemory(),
+  );
+  expect(receipt).toMatchObject({
+    amount: 35000,
+    date: '2025-12-25',
+    note: 'Green Corner',
+    reference: '001234567891',
+    kind: 'expense',
+  });
+  expect(message('Cashback ₹75\nPaid ₹350 to Food Corner\nAmount ₹350')).toMatchObject({
+    amount: 35000,
+    direction: 'out',
+    party: 'Food Corner',
+    warning: undefined,
+  });
+  expect(
+    message('Paid ₹350\nCashback ₹75\nUPI Transaction ID: TXN-12345\nUTR: 000123456789'),
+  ).toMatchObject({ amount: 35000, direction: 'out', reference: '000123456789' });
+  expect(message('Paid ₹450 plus fee ₹5 to Food Corner')).toMatchObject({ amounts: [45000, 500] });
+  expect(message('Paid ₹50 to Alice\nTransaction ID: t123456\nUTR: 012345678901').reference).toBe(
+    '012345678901',
+  );
+  expect(message('Paid ₹50 to Alice\nRRN: 1234567\nRRN: 9876543').reference).toBeUndefined();
+  expect(
+    message('Paid ₹50 to alice@bank UPI ID 9812345678@upi Order ID 123456').reference,
+  ).toBeUndefined();
+  expect(message('Received ₹50 from Mina via UPI Ref no. 001abc456')).toMatchObject({
+    reference: '001ABC456',
+    party: 'Mina',
+  });
+  expect(csv('Date,Debit,UPI Ref No\n25/12/25,35,000123456789')[0].reference).toBe('000123456789');
+});
+it('matches references across changes of date, amount and account, including pending items', () => {
+  const db = data();
+  const drafts = suggestPayments(
+    [
+      'Paid ₹10 to Swiggy from Slice UTR 012345678901',
+      'Yesterday paid ₹12 to Uber from HDFC Ref 012345678901',
+    ].map(message),
+    'text',
+    db,
+    [],
+    emptyMemory(),
+  );
+  expect(reviewDrafts(drafts, db, today).every((r) => r.sameReference && !r.ready)).toBe(true);
+  db.transactions = [
+    transactionSchema.parse({
+      id: 'manual1',
+      date: '2025-01-01',
+      type: 'expense',
+      account_id: 'slice',
+      amount: 4000,
+      note: 'Cafe',
+      category_id: 'cat_food',
+      created_at,
+      payment_reference: '012345678901',
+    }),
+  ];
+  expect(reviewDrafts(drafts, db, today).every((r) => r.recorded && !r.ready)).toBe(true);
+});

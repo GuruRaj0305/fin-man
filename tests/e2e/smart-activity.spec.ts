@@ -37,7 +37,7 @@ async function workspace(page: Page, client: number) {
     await panel.getByRole('button', { name: 'Smart Add', exact: true }).tap();
     await dialog.getByLabel('Payment message or sentence').fill(text);
     await click('Review payment');
-    await expect(dialog.getByRole('heading')).toHaveText('Review payment');
+    await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Review payment');
   };
   const approve = async () => {
     await click('Approve payment');
@@ -59,23 +59,26 @@ test('Smart Add learns corrections, restores drafts and warns on duplicates befo
     .getByLabel('Payment message or sentence')
     .fill('INR 350.50 debited from A/c XX8123 to Swiggy. Ref 100000000111. Avl bal 5000');
   await click('Review payment');
-  await expect(dialog.getByLabel('Note')).toHaveValue(/Swiggy/);
+  await expect(dialog.locator('.payment-context')).toContainText('Swiggy');
   expect((await snapshot()).transactions).toHaveLength(0);
   await page.reload();
   await panel.locator('.smart-open').first().tap();
-  await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('350.50');
-  await expect(dialog.getByLabel('Category')).toHaveValue('cat_food');
-  await dialog.getByLabel('Account', { exact: true }).selectOption({ label: 'Everyday' });
-  await dialog.getByLabel('Category').selectOption('cat_shopping');
+  await expect(dialog.locator('.payment-context')).toContainText('350.50');
+  await expect(dialog.locator('select')).toHaveCount(0);
+  await click('Everyday');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Food');
+  await expect(dialog.locator('.payment-reference')).toContainText('100000000111');
+  await click('Edit details');
+  await dialog.getByRole('button', { name: /Category.*Food/ }).tap();
+  await click('Shopping');
   await approve();
   await capture('INR 350.50 debited from A/c XX8123 to Swiggy. Ref 100000000112.');
   await expect(dialog).toContainText('Already recorded?');
   await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Shopping');
-  await dialog.getByRole('button', { name: /Edit details/ }).tap();
-  await expect(dialog.getByLabel('Category')).toHaveValue('cat_shopping');
-  await expect(dialog.getByLabel('Account', { exact: true })).toHaveValue(
-    (await snapshot()).accounts[0].id,
-  );
+  await click('Edit details');
+  await expect(dialog.locator('.payment-fields')).toContainText('Shopping');
+  await expect(dialog.locator('.payment-fields')).toContainText('Everyday');
+  await click('Back');
   await expect(dialog.getByRole('button', { name: 'Approve payment' })).toBeDisabled();
   await click('Close dialog');
   await panel.getByRole('button', { name: /Ignore/ }).tap();
@@ -199,10 +202,10 @@ test('respects disabled learning and isolates pending suggestions on a shared br
   await dialog.getByRole('checkbox', { name: /Remember/ }).uncheck();
   await click('Save preferences');
   await capture('INR 37 debited from A/c XX2891 to Swiggy');
-  await dialog.getByLabel('Account', { exact: true }).selectOption(bank.id);
+  await dialog.getByRole('button', { name: bank.name, exact: true }).tap();
   await approve();
   await capture('INR 45 debited from A/c XX2891 to Uber');
-  await expect(dialog.getByLabel('Account', { exact: true })).toHaveValue('');
+  await expect(dialog).toContainText('Which account did you pay from?');
   await click('Close dialog');
   await expect(panel).toContainText('Uber');
   await api('/auth/logout', {});
@@ -229,20 +232,26 @@ test('approves collections, EMI splits and SIPs through the original ledgers', a
   await api('/investments', { name: 'Index fund', asset_type: 'mutual_fund' });
   await page.goto('/transactions');
   for (const [text, kind] of [
-    ['Received 1000 from Rahul for EMI', 'collection'],
-    ['Paid 1000 to Cloud Bank EMI', 'emi'],
-    ['Paid 1500 for Index fund SIP', 'buy'],
+    ['Received 1000 from Rahul for EMI Ref 001000111', 'Loan collection'],
+    ['Paid 1000 to Cloud Bank EMI UTR 001000112', 'EMI payment'],
+    ['Paid 1500 for Index fund SIP UTR 001000113', 'Investment purchase'],
   ]) {
     await capture(text);
-    await expect(dialog.getByLabel('Record as')).toHaveValue(kind);
-    if (kind !== 'buy')
-      await expect(dialog.getByLabel('Loan', { exact: true })).toHaveValue(loan.id);
+    await expect(dialog.locator('.smart-preview')).toContainText(kind);
+    if (kind !== 'Investment purchase')
+      await expect(dialog.locator('.smart-preview')).toContainText(loan.name);
     await approve();
   }
   const data = await snapshot();
-  expect(data.loan_collections).toMatchObject([{ amount: 100000 }]);
+  expect(data.loan_collections).toMatchObject([{ amount: 100000, payment_reference: '001000111' }]);
+  expect(data.transactions.map((t) => t.payment_reference).sort()).toEqual([
+    '001000111',
+    '001000112',
+  ]);
   expect(data.loan_payments).toMatchObject([{ principal: 100000 }]);
-  expect(data.investment_entries).toMatchObject([{ amount: 150000 }]);
+  expect(data.investment_entries).toMatchObject([
+    { amount: 150000, payment_reference: '001000113' },
+  ]);
   expect(data.transactions.map((t) => t.type).sort()).toEqual(['emi_collection', 'emi_payment']);
 });
 
@@ -267,6 +276,7 @@ test('Android transfers drafts only to their owner and creates a capped rule aft
       direction: 'out',
       description: 'Swiggy',
       mask: '9876',
+      reference: '088776655443',
       merchant: 'Swiggy',
       eligible: true,
     };
@@ -305,7 +315,7 @@ test('Android transfers drafts only to their owner and creates a capped rule aft
   });
   await expect(panel.locator('.smart-open')).toHaveCount(1);
   await panel.locator('.smart-open').tap();
-  await dialog.getByLabel('Account', { exact: true }).selectOption(bank.id);
+  await dialog.getByRole('button', { name: bank.name, exact: true }).tap();
   const opt = dialog.getByRole('checkbox', { name: /Automatically record/ });
   await expect(opt).not.toBeChecked();
   await opt.check();
@@ -313,7 +323,48 @@ test('Android transfers drafts only to their owner and creates a capped rule aft
   await approve();
   await panel.locator('.phone-settings summary').tap();
   await expect(panel.locator('.phone-rule')).toContainText('Expense up to ₹123.00');
+  await expect(panel).toContainText('Listening for new payment alerts');
+  expect((await snapshot()).transactions[0].payment_reference).toBe('088776655443');
   expect((await snapshot()).transactions).toHaveLength(1);
   await panel.getByRole('button', { name: 'Remove rule' }).tap();
   await expect(panel.locator('.phone-rule')).toHaveCount(0);
+});
+
+test('one-tap payment choices, correcting the reference and preventing a duplicate across dates', async ({
+  page,
+}) => {
+  const { dialog, click, capture, approve, snapshot } = await workspace(page, 239);
+  await page.goto('/transactions');
+  await capture(
+    'Paid ₹350 to Green Corner from A/c XX3456\nFee ₹5\nTransaction ID: 000987654321\nPay again\nShare receipt',
+  );
+  await expect(dialog).toContainText('Which amount was paid?');
+  await click('₹350.00');
+  await expect(dialog).toContainText('Which account did you pay from?');
+  await page.screenshot({ path: '.local/qa/smart-account-choice.png' });
+  await click('Everyday');
+  await expect(dialog).toContainText('Choose a category');
+  await expect(dialog.locator('select')).toHaveCount(0);
+  await page.screenshot({ path: '.local/qa/smart-category-choice.png' });
+  await click('Food');
+  await click('Back');
+  await click('Shopping');
+  await expect(dialog.locator('.smart-preview')).toContainText('Green Corner');
+  await dialog.locator('.payment-reference').tap();
+  await dialog.getByLabel('Transaction ID', { exact: true }).fill('000987654320');
+  await click('Continue');
+  await page.screenshot({ path: '.local/qa/smart-id-review.png' });
+  await approve();
+  expect((await snapshot()).transactions[0]).toMatchObject({
+    amount: 35000,
+    note: 'Green Corner',
+    payment_reference: '000987654320',
+    category_id: 'cat_shopping',
+  });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await capture('Yesterday paid ₹150 to Green Corner from Everyday. UTR 000987654320');
+  await expect(dialog).toContainText('Transaction ID already recorded');
+  await expect(dialog.getByRole('button', { name: 'Approve payment' })).toBeDisabled();
+  await page.screenshot({ path: '.local/qa/smart-duplicate.png' });
+  expect((await snapshot()).transactions).toHaveLength(1);
 });

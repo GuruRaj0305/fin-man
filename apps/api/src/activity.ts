@@ -2,6 +2,7 @@ import {
   CASH_SHORTCUT,
   idSchema,
   movementKeys,
+  paymentReferenceSchema,
   transactionInput,
   type Dataset,
   type Transaction,
@@ -10,7 +11,11 @@ import { z } from 'zod';
 import { activityLedger, assert } from './data';
 
 const identity = z.object({ userId: z.number().int(), currency: z.string().length(3) });
-const draft = z.object({ id: z.string().uuid(), distinct: z.boolean().default(false) });
+const draft = z.object({
+  id: z.string().uuid(),
+  reference: paymentReferenceSchema.optional(),
+  distinct: z.boolean().default(false),
+});
 const account = z.union([idSchema, z.literal(CASH_SHORTCUT)]);
 const entry = transactionInput.extend({
   account_id: account,
@@ -65,7 +70,7 @@ export function capturedBody(input: unknown, userId: number, data: Dataset) {
   checkWorkspace(meta, userId, data);
   const id = 'smart_' + meta.id;
   assert(!approvedDraftIds(data).has(id), 'This draft was already approved.');
-  return { body, id, distinct: meta.distinct };
+  return { body, id, reference: meta.reference, distinct: meta.distinct };
 }
 
 export function checkCapture(

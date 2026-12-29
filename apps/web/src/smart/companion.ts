@@ -12,6 +12,7 @@ export type Alert = {
   merchant: string;
   eligible: boolean;
   needsReview?: boolean;
+  reference?: string;
 };
 type Rule = Pick<Alert, 'source' | 'app' | 'direction' | 'mask' | 'merchant'> & {
   key: string;
@@ -22,6 +23,8 @@ type Rule = Pick<Alert, 'source' | 'app' | 'direction' | 'mask' | 'merchant'> & 
 type Status = {
   access: boolean;
   enabled: boolean;
+  lastDetected?: number;
+  connected?: boolean;
   owner: string;
   sources: string[];
   pending: Alert[];

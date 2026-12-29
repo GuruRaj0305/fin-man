@@ -42,3 +42,23 @@ sleep 6
 adb shell pidof "$app"
 adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
 grep -E "(ResumedActivity|topResumedActivity).*in.gururajhr.folio" "$RUNNER_TEMP/activities.txt"
+
+# Exercise Android's actual notification listener on synthetic data only.
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$FOLIO_KEYSTORE" \
+  --ks-pass env:FOLIO_KEY_PASSWORD --key-pass env:FOLIO_KEY_PASSWORD \
+  --out "$RUNNER_TEMP/fixture.apk" .local/fixture-unsigned.apk
+adb install -t -g "$RUNNER_TEMP/fixture.apk"
+fixture=in.gururajhr.folio.detector.test
+adb shell cmd notification allow_listener "$fixture/in.gururajhr.folio.Payments"
+adb shell am start -W -n "$fixture/in.gururajhr.folio.DetectionTest"
+for i in {1..45}; do
+  result=$(adb logcat -d -s FolioFixture)
+  if grep -q 'Payment notification captured' <<< "$result"; then
+    echo 'Payment notification captured and verified in the encrypted review queue.'
+    exit 0
+  fi
+  if grep -q 'Detection test failed' <<< "$result"; then break; fi
+  sleep 1
+done
+echo "$result"
+exit 1

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Miniflare } from 'miniflare';
 import { CASH_SHORTCUT, type Account, type AuthStatus, type Dataset } from '@folio/shared';
 import { applyMigrations, testDatabase } from './database';
-import { client, ownerCredentials } from './client';
+import { client, memberCredentials, ownerCredentials } from './client';
 
 let mf: Miniflare, db: D1Database;
 beforeEach(async () => {
@@ -112,4 +112,61 @@ it('applies workspace, duplicate and retry checks to investment approvals', asyn
   expect((await approve([{ ...row(), id: meta.id }])).status).toBe(400);
   expect((await purchase({ ...meta, id: crypto.randomUUID() })).status).toBe(400);
   expect((await snapshot()).investment_entries).toHaveLength(1);
+});
+
+it('protects bank references across devices, edits, mixed batches, backup restore and deletion', async () => {
+  const { user, approve, row, snapshot, transaction } = await workspace();
+  const reference = '00ABC123XYZ';
+  const item = { ...row(), reference: reference.toLowerCase() };
+  expect((await approve([{ ...row({ amount: 122 }) }, item])).status).toBe(201);
+  const id = 'smart_' + item.id;
+  const original = async () => (await snapshot()).transactions.find((t) => t.id === id);
+  expect(await original()).toMatchObject({ payment_reference: reference, note: '' });
+  await user.data('/transactions/' + id, 'PUT', { ...transaction, note: 'Coffee' });
+  expect(await original()).toMatchObject({ payment_reference: reference, note: 'Coffee' });
+  expect(await (await user.request('/export/transactions.csv?search=abc123')).text()).toContain(
+    reference,
+  );
+  const repeated = { ...row({ amount: 200, date: '2025-12-03' }), reference };
+  expect((await approve([{ ...repeated, distinct: true }])).status).toBe(409);
+  expect((await approve([row({ amount: 444 }), repeated])).status).toBe(409);
+  expect((await approve([{ ...row(), reference: 'not an ID' }])).status).toBe(400);
+  expect((await snapshot()).transactions).toHaveLength(2);
+  const backup = await user.data('/export');
+  for (const mode of ['replace', 'merge']) {
+    await user.data('/import', 'POST', { backup, mode, confirmation: mode.toUpperCase() });
+    expect((await original())?.payment_reference).toBe(reference);
+  }
+  await user.data('/transactions/' + id, 'DELETE');
+  expect((await approve([repeated])).status).toBe(201);
+});
+
+it('atomically rejects simultaneous submissions with the same bank reference', async () => {
+  const { approve, row, snapshot } = await workspace();
+  const responses = await Promise.all(
+    [600, 700].map((amount) => approve([{ ...row({ amount }), reference: '123400987654' }])),
+  );
+  expect(responses.map((r) => r.status).sort()).toEqual([201, 409]);
+  expect((await snapshot()).transactions).toHaveLength(1);
+});
+
+it('keeps identical IDs independent across users', async () => {
+  const { approve, row } = await workspace();
+  const reference = '000112233440';
+  expect((await approve([{ ...row(), reference }])).status).toBe(201);
+  const member = client(db);
+  await member.data('/auth/register', 'POST', memberCredentials);
+  const userId = (await member.data<AuthStatus>('/auth/status')).user!.id;
+  const account = await member.data<Account>('/accounts', 'POST', {
+    name: 'Other bank',
+    type: 'bank',
+  });
+  const body = {
+    userId,
+    currency: 'INR',
+    items: [{ ...row({ account_id: account.id, amount: 777 }), reference }],
+  };
+  expect((await member.request('/activity/approve', 'POST', body)).status).toBe(201);
+  const data = await member.data<Dataset>('/snapshot');
+  expect(data.transactions).toMatchObject([{ amount: 777, payment_reference: reference }]);
 });

@@ -3,6 +3,7 @@ import {
   cardPaymentSource,
   dateSchema,
   movementKeys,
+  paymentReferenceSchema,
   type Account,
   type Dataset,
   type Transaction,
@@ -29,6 +30,9 @@ export const kinds = {
 export type Kind = keyof typeof kinds;
 export type Draft = {
   notification?: Alert;
+  reference?: string;
+  amounts?: number[];
+  checkKind?: boolean;
   id: string;
   source: Source;
   date: string;
@@ -85,6 +89,14 @@ function shortNote(text: string) {
   return text
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(
+      /\b(?:upi\s*)?(?:transaction|txn|bank|ref(?:erence)?|utr|rrn|order)\s*(?:ref(?:erence)?|id|no|number)?[\s.:#-]+(?=[\w-]*\d)[\w-]{6,}\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:transaction details|payment details|pay again|split (?:bill|expense)|share (?:receipt|screenshot)|view details|powered by|payment completed|report (?:issue|a problem)|banking|status|transaction id|google pay|phonepe|paytm)\b/gi,
+      ' ',
+    )
+    .replace(
       /\b(?:ref(?:erence)?|utr|rrn|txn|transaction)(?:\s*(?:id|no))?\.?\s*[:#-]?\s*[a-z0-9-]{5,}/gi,
       ' ',
     )
@@ -102,7 +114,8 @@ function shortNote(text: string) {
     .replace(/[|/:*.,-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 140);
+    .slice(0, 48)
+    .trim();
 }
 function suffix(text: string) {
   return (
@@ -193,7 +206,7 @@ export function suggestPayments(
         : incoming
           ? 'income'
           : 'expense';
-    const note = shortNote(raw);
+    const note = p.party || shortNote(raw);
     const merchant = historyKey(note);
     const key = kind + '/' + merchant;
     const prior = merchant ? history.get(key) : undefined;
@@ -290,6 +303,9 @@ export function suggestPayments(
                     : '');
     return {
       id: crypto.randomUUID(),
+      reference: p.reference,
+      amounts: p.amounts,
+      checkKind: !p.direction && (kind === 'expense' || kind === 'income'),
       source,
       kind,
       date: p.date,
@@ -322,6 +338,8 @@ export function learn(memory: Memory, d: Draft) {
 }
 
 export function problem(d: Draft, data: Dataset, today: string) {
+  if (d.reference && !paymentReferenceSchema.safeParse(d.reference).success)
+    return 'Check the transaction ID';
   if (d.amount <= 0 || !Number.isSafeInteger(d.amount)) return 'Enter a positive amount';
   if (!dateSchema.safeParse(d.date).success || d.date > today)
     return 'Choose a valid date up to today';
@@ -393,6 +411,9 @@ function draftKeys(d: Draft) {
 // Index saved and pending movements once so editing a note or amount never
 // rescans the ledger or validates the entire inbox on every keystroke.
 export function createReviewer(drafts: Draft[], data: Dataset, today: string) {
+  const references = new Set<string>();
+  for (const rows of [data.transactions, data.loan_collections, data.investment_entries])
+    for (const row of rows) if (row.payment_reference) references.add(row.payment_reference);
   const existing = new Map<string, string>();
   for (const t of data.transactions)
     for (const k of movementKeys(t)) existing.set(k, t.note || 'Recorded payment');
@@ -400,22 +421,41 @@ export function createReviewer(drafts: Draft[], data: Dataset, today: string) {
     if (e.kind === 'buy')
       existing.set('buy/' + e.holding_id + '/' + e.date + '/' + e.amount, 'Recorded investment');
   const pending = new Map<string, string | null>();
-  for (const d of drafts)
-    for (const k of draftKeys(d)) pending.set(k, pending.has(k) ? null : d.id);
+  for (const d of drafts) {
+    const keys = draftKeys(d);
+    if (d.reference) keys.push('reference/' + d.reference);
+    for (const k of keys) pending.set(k, pending.has(k) ? null : d.id);
+  }
   return (d: Draft) => {
     const keys = draftKeys(d);
     const saved = keys.map((k) => existing.get(k)).find(Boolean);
-    const duplicate = saved
-      ? 'Already recorded? ' + saved
-      : keys.some((k) => pending.has(k) && pending.get(k) !== d.id)
-        ? 'Similar payment in this inbox'
-        : '';
+    const referenceKey = 'reference/' + d.reference;
+    const recorded = !!d.reference && references.has(d.reference);
+    const sameReference =
+      !saved && !!d.reference && pending.has(referenceKey) && pending.get(referenceKey) !== d.id;
+    const duplicate = recorded
+      ? 'Transaction ID already recorded'
+      : sameReference
+        ? 'Same transaction ID in this inbox'
+        : saved
+          ? 'Already recorded? ' + saved
+          : keys.some((k) => pending.has(k) && pending.get(k) !== d.id)
+            ? 'Similar payment in this inbox'
+            : '';
     const issue = problem(d, data, today);
     return {
       draft: d,
       duplicate,
+      recorded,
+      sameReference,
       issue,
-      ready: !duplicate && !issue && !d.warning && ['expense', 'income'].includes(d.kind),
+      ready:
+        !duplicate &&
+        !issue &&
+        !d.warning &&
+        !d.checkKind &&
+        !d.amounts?.length &&
+        ['expense', 'income'].includes(d.kind),
     };
   };
 }

@@ -134,7 +134,12 @@ public final class Sync extends JobService {
             .put("currency", "INR")
             .put(
                 "items",
-                new JSONArray().put(new JSONObject().put("id", id).put("transaction", tx)));
+                new JSONArray()
+                    .put(
+                        new JSONObject()
+                            .put("id", id)
+                            .put("reference", event.opt("reference"))
+                            .put("transaction", tx)));
     String endpoint = Vault.ORIGIN + "/api/v1/activity/approve";
     String cookies = CookieManager.getInstance().getCookie(endpoint);
     if (cookies == null || cookies.isEmpty()) return 401;

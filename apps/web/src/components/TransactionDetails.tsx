@@ -126,6 +126,11 @@ export function TransactionDetails({
           )}
         </dl>
         <dl className="transaction-details-content">
+          {transaction.payment_reference && (
+            <Detail label="Transaction ID">
+              <p className="transaction-details-note">{transaction.payment_reference}</p>
+            </Detail>
+          )}
           <Detail label="Note">
             <p className="transaction-details-note">{transaction.note || 'No note added.'}</p>
           </Detail>

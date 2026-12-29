@@ -39,6 +39,7 @@ const fields = {
   destination: 'Destination',
   category: 'Category',
   currency: 'Currency',
+  reference: 'Transaction ID',
 };
 
 export function Capture({
@@ -262,22 +263,20 @@ export function Capture({
           </div>
         </details>
       )}
-      <Field label={importing ? 'Statement account' : 'Account'}>
-        <select value={account} onChange={(e) => setAccount(e.target.value)}>
-          <option value="">
-            {importing
-              ? csv && csv.indices.account >= 0
-                ? 'Use the account column'
-                : 'Choose account'
-              : 'Detect automatically'}
-          </option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
+      {importing && (
+        <Field label="Statement account">
+          <select value={account} onChange={(e) => setAccount(e.target.value)}>
+            <option value="">
+              {csv && csv.indices.account >= 0 ? 'Use the account column' : 'Choose account'}
             </option>
-          ))}
-        </select>
-      </Field>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <p className="smart-privacy">
         <ShieldCheck size={17} /> Files and messages are read on this device. Only approved entries
         are sent to Folio. Never paste a PIN or OTP.

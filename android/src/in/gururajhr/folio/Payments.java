@@ -14,10 +14,19 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class Payments extends NotificationListenerService {
+  static volatile boolean connected;
   private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
   @Override
+  public void onListenerDisconnected() {
+    connected = false;
+    MainActivity.refresh();
+  }
+
+  @Override
   public void onListenerConnected() {
+    connected = true;
+    MainActivity.refresh();
     Sync.schedule(this);
   }
 
@@ -65,6 +74,7 @@ public final class Payments extends NotificationListenerService {
                 .put("source", source)
                 .put("app", space.getJSONObject("sources").getString(source))
                 .put("date", date)
+                .put("reference", p.reference)
                 .put("amount", p.amount)
                 .put("direction", p.direction)
                 .put("description", p.description)
@@ -78,6 +88,7 @@ public final class Payments extends NotificationListenerService {
               .put(
                   p.mask,
                   new JSONObject().put("date", date).put("amount", p.balance).put("id", id));
+        space.put("lastDetected", alert.getPostTime());
         queue.put(id, event);
         seen.put(fingerprint);
         if (seen.length() > 1000) seen.remove(0);

@@ -79,6 +79,7 @@ function encode(userId: number, row: Row): Row {
 }
 export function decode(table: Table, row: Row, userId: number): Row {
   delete row.user_id;
+  if (row.payment_reference === null) delete row.payment_reference;
   if (userId !== 1)
     for (const key of referenceKeys)
       if (typeof row[key] === 'string') row[key] = row[key].slice(`${userId}:`.length);
@@ -122,8 +123,10 @@ export async function loadData(db: D1Database, userId: number): Promise<Dataset>
         t === 'accounts'
           ? 'SELECT a.*, c.credit_limit, c.statement_day, c.due_day, c.opening_date, c.last_four, c.limit_id FROM accounts a LEFT JOIN credit_cards c ON a.id=c.id WHERE a.user_id=?'
           : t === 'transactions'
-            ? 'SELECT t.*, r.id AS refund_id FROM transactions t LEFT JOIN card_refunds r ON t.id=r.id WHERE t.user_id=?'
-            : `SELECT * FROM ${t} WHERE user_id=?`;
+            ? 'SELECT t.*, r.id AS refund_id, pr.reference AS payment_reference FROM transactions t LEFT JOIN card_refunds r ON t.id=r.id LEFT JOIN payment_references pr ON pr.movement_id=t.id AND pr.user_id=t.user_id WHERE t.user_id=?'
+            : t === 'investment_entries' || t === 'loan_collections'
+              ? `SELECT t.*, pr.reference AS payment_reference FROM ${t} t LEFT JOIN payment_references pr ON pr.${referenceColumn(t)}=t.id AND pr.user_id=t.user_id WHERE t.user_id=?`
+              : `SELECT * FROM ${t} WHERE user_id=?`;
       return db.prepare(sql).bind(userId);
     }),
     db.prepare('SELECT currency FROM users WHERE id=?').bind(userId),
@@ -212,6 +215,44 @@ export function insert(
     )
     .bind(...values);
 }
+function referenceColumn(table: Table) {
+  if (table === 'transactions') return 'movement_id';
+  if (table === 'loan_collections') return 'collection_id';
+  if (table === 'investment_entries') return 'investment_id';
+  throw new Error('Unsupported payment reference');
+}
+
+// Join to an owned parent in the same batch, including conditional loan inserts.
+// The per-user unique constraint also protects concurrent Android and browser writes.
+export function referenceWrites(
+  db: D1Database,
+  userId: number,
+  table: Table,
+  rows: Row[],
+  upsert = false,
+) {
+  const entries = rows
+    .filter((r) => r.payment_reference)
+    .map((r) => [storageId(userId, String(r.id)), r.payment_reference]);
+  const writes: D1PreparedStatement[] = [];
+  if (!entries.length) return writes;
+  const column = referenceColumn(table);
+  for (let i = 0; i < entries.length; i += 5000) {
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO payment_references(user_id, reference, ${column})
+      SELECT p.user_id, json_extract(j.value,'$[1]'), p.id
+      FROM json_each(?) j CROSS JOIN ${table} p
+      WHERE p.id=json_extract(j.value,'$[0]') AND p.user_id=?
+      ${upsert ? `ON CONFLICT(${column}) DO UPDATE SET reference=excluded.reference WHERE payment_references.user_id=excluded.user_id` : ''}`,
+        )
+        .bind(JSON.stringify(entries.slice(i, i + 5000)), userId),
+    );
+  }
+  return writes;
+}
+
 // D1's original type constraints are shared by the existing foreign keys and
 // loan triggers. Store cards on the non-cash ledger and refunds as credits.
 // The extension rows identify their public types and commit in the same batch.
@@ -224,6 +265,10 @@ export function writeRows(
 ) {
   if (!rows.length) return [];
   const ledger = rows.map((row) => {
+    if ('payment_reference' in row) {
+      row = { ...row };
+      delete row.payment_reference;
+    }
     if (table === 'accounts' && row.card) {
       const base = { ...row, type: 'investment' } as Row;
       delete base.card;
@@ -236,6 +281,7 @@ export function writeRows(
     ledger.length === 1
       ? [insert(db, userId, table, ledger[0], upsert)]
       : bulkInsert(db, userId, table, ledger, upsert);
+  writes.push(...referenceWrites(db, userId, table, rows, upsert));
   if (table !== 'accounts' && table !== 'transactions') return writes;
   const extension = table === 'accounts' ? 'credit_cards' : 'card_refunds';
   // Bind only portable IDs and join back to an owned parent on every write.

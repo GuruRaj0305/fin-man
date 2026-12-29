@@ -1,8 +1,11 @@
-import { currencies, dateSchema, parseCsv, toMinor } from '@folio/shared';
+import { currencies, dateSchema, parseCsv, toMinor, paymentReferenceSchema } from '@folio/shared';
 
 export type Source = 'text' | 'screenshot' | 'statement' | 'notification';
 export type Payment = {
   description: string;
+  reference?: string;
+  amounts?: number[];
+  party?: string;
   amount: number;
   date: string;
   direction: 'in' | 'out' | '';
@@ -80,10 +83,73 @@ function checkMessage(text: string) {
   )
     throw new Error('This does not look like a completed payment. Check its status first.');
 }
+// Only explicitly labelled references. A UPI address, phone number, order ID
+// or a bare run of digits is not a bank transaction ID.
+const refLabels = [
+  /\b(?:utr|rrn|(?:upi|bank)\s*ref(?:erence)?)\s*(?:id|no|number)?\b/i,
+  /\b(?:upi|bank)\s*(?:txn|transaction)\s*(?:id|no|number)\b/i,
+  /\b(?:(?:transaction|txn)\s*(?:id|no|number|ref(?:erence)?)|ref(?:erence)?(?:\s*(?:id|no|number))?)\b/i,
+];
+function referenceOf(text: string) {
+  for (const label of refLabels) {
+    const ids = new Set<string>();
+    const re = new RegExp(
+      label.source + String.raw`[\s.:#-]*([a-z0-9_-]{6,64})(?![a-z0-9_@-])`,
+      'gi',
+    );
+    for (const match of text.matchAll(re)) {
+      const parsed = paymentReferenceSchema.safeParse(match[1]);
+      if (parsed.success) ids.add(parsed.data);
+    }
+    if (ids.size) return ids.size === 1 ? [...ids][0] : undefined;
+  }
+}
+
+// Preserve line boundaries while looking for the payee. Stop before receipt
+// controls, payment metadata or the sender's account.
+function paymentParty(text: string, side: Payment['direction']) {
+  const prefix =
+    side === 'in'
+      ? /(?:\bfrom|\bpayer|\bsender|\bby)\s*[:-]?\s+/gi
+      : /(?:\bto|\bpayee|\bmerchant|\bat)\s*[:-]?\s+/gi;
+  for (const m of text.matchAll(prefix)) {
+    const candidate = text
+      .slice(m.index! + m[0].length)
+      .split(
+        /[\n\r|,;:!?₹@/()]|\s(?:via|using|for|on|by|to|from|at|inr|rs\.?|upi|bank account|a\/c|account|card|ref(?:erence)?|transaction|utr|rrn|txn|paid|sent|debited|credited|payment|completed|successful|cashback|avl|balance|xx+\d*|[0-9])\b/i,
+      )[0]
+      .replace(/[.\s-]+$/g, '')
+      .trim();
+    if (
+      !candidate ||
+      candidate.length > 48 ||
+      !/^\p{L}/u.test(candidate) ||
+      /^(?:your|my|a|a\/c|ac|account|bank|card|upi|inr|rs|XX+\d*|wallet|cash|debit|credit|pay|view|check|see|download)\b|^.* bank$|[0-9]{4}/i.test(
+        candidate,
+      )
+    )
+      continue;
+    return candidate;
+  }
+}
 export function parsePayment(input: string, today: string, currency: string): Payment {
   if (input.length > 12000) throw new Error('Paste one payment at a time.');
   checkMessage(input);
-  const text = input.replace(/\s+/g, ' ').trim();
+  const reference = referenceOf(input);
+  // Filter status bar percentages and promotional lines before classifying
+  // direction. A cashback banner must not turn an expense into an income.
+  const hasPayment = /\b(paid|sent|debited|spent|transferred|payment successful)\b/i.test(input);
+  let body = input.replace(/\b\d{1,3}\s*%/g, ' ');
+  if (hasPayment) {
+    // Strip labelled promotions first, so "Paid ₹350 ⋯ Cashback ₹75" keeps ₹350.
+    body = body
+      .replace(
+        /\b(?:cashback|reward|discount|you saved)\s*(?:of|earned|received)?\s*[:-]?\s*(?:₹|rs\.?|inr)\s*[\d,.]+/gi,
+        ' ',
+      )
+      .replace(/(?:₹|rs\.?|inr)\s*[\d,.]+[ \t]+(?:cashback|reward|discount)\b/gi, ' ');
+  }
+  const text = body.replace(/\s+/g, ' ').trim();
   // Never interpret available balance, limit or a UPI reference as the amount.
   const main = text.split(
     /\b(?:(?:avl|avail(?:able)?|closing|total)\.?\s*)?bal(?:ance)?\b|\bavailable limit\b/i,
@@ -94,6 +160,11 @@ export function parsePayment(input: string, today: string, currency: string): Pa
     throw new Error('Check the amount and its decimal places.');
   const withoutIds = main
     .replace(datePattern, ' ')
+    .replace(
+      /\b(?:upi\s*)?(?:ref(?:erence)?|utr|rrn|transaction|txn|order)\s*(?:id|number|no)?[\s.:#-]+[a-z0-9_-]{4,}/gi,
+      ' ',
+    )
+    .replace(/\S+@\S+/g, ' ')
     .replace(
       /(?:\b(?:ref(?:erence)?|utr|rrn|txn(?: id)?|transaction id|upi id|a\/c|account|card)\s*(?:no\.?)?[:#-]?\s*|[x*]+)\d{4,}\b/gi,
       ' ',
@@ -106,7 +177,10 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   const matches = amounts.length ? amounts : plain;
   if (!matches.length)
     throw new Error('No payment amount found. Try “Paid ₹350 to Swiggy” or edit the text.');
-  const amount = minor(matches[0][1]);
+  const options = [...new Set(matches.filter((m) => /[1-9]/.test(m[1])).map((m) => minor(m[1])))];
+  if (!options.length) throw new Error('Enter a non-zero payment amount.');
+  const amount = options[0];
+  const side = direction(main);
   const yesterday = new Date(today + 'T00:00:00Z');
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const date = /\byesterday\b/i.test(text)
@@ -118,9 +192,12 @@ export function parsePayment(input: string, today: string, currency: string): Pa
     description: main,
     amount,
     date,
-    direction: direction(main),
+    direction: side,
+    reference,
+    party: paymentParty(body, side),
+    amounts: options.length > 1 ? options : undefined,
     warning:
-      matches.length > 1
+      options.length > 1
         ? 'Multiple amounts found. Check the payment amount.'
         : !date
           ? 'Check the payment date.'
@@ -140,6 +217,8 @@ const columns = {
   destination: /^(?:toaccount|destination)$/,
   category: /^category$/,
   currency: /^(?:currency|currencycode)$/,
+  reference:
+    /^(?:(?:upi|bank)?(?:ref(?:erence)?|utr|rrn|transaction|txn)(?:id|no|number)?|paymentreference)$/,
 };
 type Column = keyof typeof columns;
 export type Statement = { header: string[]; rows: string[][]; indices: Record<Column, number> };
@@ -194,6 +273,7 @@ export function statementPayments(
       const type = get('type').toLowerCase();
       const description = get('description').slice(0, 500);
       checkMessage(description);
+      const reference = paymentReferenceSchema.safeParse(get('reference'));
       const side = debit
         ? 'out'
         : credit
@@ -206,6 +286,11 @@ export function statementPayments(
                 (n < 0 ? 'out' : signed ? 'in' : direction(description));
       return {
         description,
+        reference: reference.success ? reference.data : referenceOf(description),
+        warning:
+          get('reference') && !reference.success
+            ? 'Check the transaction ID in this statement.'
+            : undefined,
         amount: Math.abs(n),
         date,
         direction: side,

@@ -88,6 +88,7 @@ export function loanLedger(data: Dataset): Dataset {
     const received = c.kind === 'received';
     transactions.push({
       id: c.id,
+      payment_reference: c.payment_reference,
       created_at: c.created_at,
       date: c.date,
       amount: c.amount,

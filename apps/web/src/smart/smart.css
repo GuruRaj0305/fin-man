@@ -532,3 +532,138 @@ dialog .smart-actions button {
   line-height: 1.55;
   padding: 14px 0;
 }
+
+@media (min-width: 761px) {
+  dialog.payment-flow.quick-add {
+    margin: auto;
+    border-radius: 20px;
+    border: 1px solid var(--line);
+  }
+}
+.payment-flow .dialog-head h2 {
+  font-size: clamp(15px, 4.5vw, 18px);
+}
+.payment-flow .dialog-body {
+  padding-top: 4px;
+}
+.payment-flow .quick-full {
+  font-size: 13px;
+}
+.payment-flow .smart-label {
+  margin-bottom: 10px;
+}
+.payment-flow .payment-question {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 14px 0;
+}
+.payment-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--hover);
+  border-radius: 14px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.payment-context strong {
+  font-size: 21px;
+  color: var(--green);
+  font-weight: 600;
+}
+.payment-context span {
+  font-size: 14px;
+}
+.payment-flow .smart-preview {
+  text-align: center;
+  margin-bottom: 4px;
+}
+.payment-fields button,
+.payment-reference {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 4px;
+  min-height: 50px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.payment-fields button span,
+.payment-reference span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.payment-fields strong,
+.payment-reference strong {
+  font-weight: 550;
+  flex: 1;
+  text-align: right;
+}
+.payment-fields svg,
+.payment-reference svg {
+  color: var(--green);
+  flex: none;
+}
+.payment-flow .hint,
+.payment-flow .smart-warning {
+  margin-top: 12px;
+}
+.payment-flow .quick-accounts button[aria-pressed='true'],
+.payment-flow .quick-categories button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--green);
+}
+.payment-flow .smart-keep {
+  color: var(--muted);
+  margin-top: 8px;
+}
+.payment-flow .quick-icon {
+  width: 32px;
+  height: 32px;
+}
+.payment-flow .quick-categories button {
+  gap: 7px;
+}
+.payment-flow .quick-categories {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.payment-flow .quick-categories button > svg {
+  margin-left: auto;
+  flex: none;
+}
+.payment-flow .quick-accounts button > svg {
+  margin-left: auto;
+}
+.payment-flow .quick-accounts button {
+  padding-inline: 6px;
+}
+.payment-flow .quick-accounts button:hover,
+.payment-flow .quick-categories button:hover,
+.payment-fields button:hover,
+.payment-reference:hover {
+  background: var(--hover);
+}
+.payment-flow .smart-warning p {
+  margin-top: 6px;
+}
+.smart-info strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 365px) {
+  .payment-flow .quick-categories button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .payment-flow .quick-categories .quick-icon {
+    display: none;
+  }
+  .payment-flow .dialog-head {
+    padding-inline: 6px;
+  }
+}

@@ -39,6 +39,7 @@ export function CompanionSync() {
     const suggestions = suggestPayments(
       alerts.map((p) => ({
         description: p.description,
+        reference: p.reference,
         date: p.date,
         amount: p.amount,
         direction: p.direction,
@@ -136,6 +137,18 @@ export function CompanionPanel() {
           <Smartphone size={17} />
           {active ? 'Payment alerts · ' + phone.sources.join(', ') : 'Set up payment alerts'}
         </summary>
+        <p role="status">
+          {!phone.enabled
+            ? 'Detection is off. Choose apps to start.'
+            : !phone.access
+              ? 'Waiting for notification access. Choose your apps again to open Android settings.'
+              : phone.connected === false
+                ? 'Waiting for Android to connect the notification listener.'
+                : 'Listening for new payment alerts.'}
+          {phone.lastDetected
+            ? ' Last detected ' + new Date(phone.lastDetected).toLocaleString() + '.'
+            : ''}
+        </p>
         <p>
           Android notification access can expose all alerts. Folio reads payment details only from
           apps you choose. Only extracted payments you approve or authorize by rule go to your live

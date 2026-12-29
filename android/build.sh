@@ -20,3 +20,15 @@ javac --release 8 -encoding UTF-8 -classpath "$platform" -d "$out/classes" "$src
 "$tools/zipalign" -f 4 "$out/base.apk" .local/folio-unsigned.apk
 "$tools/zipalign" -c 4 .local/folio-unsigned.apk
 echo "Built unsigned Folio Smart 1.0.$version"
+
+# This additional APK reuses the exact production dex, plus a test-only activity.
+if [[ "${1:-}" == --test-device ]]; then
+  mkdir -p "$out"/{fixture,fixture-dex}
+  javac --release 8 -classpath "$platform:$out/classes" -d "$out/fixture" android/test/device/DetectionTest.java
+  "$tools/d8" --release --min-api 28 --lib "$platform" --classpath "$out/classes" \
+    --output "$out/fixture-dex" "$out/fixture"/in/gururajhr/folio/*.class
+  "$tools/aapt2" link -I "$platform" --manifest android/test/device/AndroidManifest.xml -o "$out/fixture.apk"
+  cp "$out/fixture-dex/classes.dex" "$out/dex/classes2.dex"
+  (cd "$out/dex" && zip -q -0 "$out/fixture.apk" classes.dex classes2.dex)
+  "$tools/zipalign" -f 4 "$out/fixture.apk" .local/fixture-unsigned.apk
+fi

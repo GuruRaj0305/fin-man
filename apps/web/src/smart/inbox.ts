@@ -82,7 +82,7 @@ export function useInbox() {
       throw new Error('Another tab changed the inbox. Refresh Activity.');
     const identity = { userId: user.id, currency: data.currency };
     const d = items[0];
-    const capture = { ...identity, id: d.id, distinct };
+    const capture = { ...identity, id: d.id, reference: d.reference || undefined, distinct };
     const common = { amount: d.amount, date: d.date, account_id: d.account, capture };
     try {
       if (items.length === 1 && d.kind === 'emi') {
@@ -107,7 +107,12 @@ export function useInbox() {
           path: '/activity/approve',
           body: {
             ...identity,
-            items: items.map((row) => ({ id: row.id, distinct, transaction: asTransaction(row) })),
+            items: items.map((row) => ({
+              id: row.id,
+              reference: row.reference || undefined,
+              distinct,
+              transaction: asTransaction(row),
+            })),
           },
         });
       }

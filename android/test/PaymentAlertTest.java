@@ -9,6 +9,22 @@ public final class PaymentAlertTest {
     assert p != null && p.amount == 12345050 && p.balance == 900000;
     assert p.direction.equals("out") && p.mask.equals("8123") && p.eligible;
     assert p.description.equals("Swiggy");
+    assert "001234567890"
+        .equals(
+            PaymentAlert.parse(
+                    "Payment successful. INR 250 debited from A/c XX1234 to Green Corner. UPI"
+                        + " Transaction ID TXN123456. UTR 001234567890")
+                .reference);
+    assert "1283213".equals(p.reference);
+    assert "001233445566"
+        .equals(
+            PaymentAlert.parse(
+                    "Paid INR 250 to Swiggy. Transaction ID: T123456. UPI Ref no. 001233445566")
+                .reference);
+    assert "ABC12345".equals(PaymentAlert.parse("Paid INR 25 to Cafe. Txn ID: abc12345").reference);
+    assert PaymentAlert.parse("Paid INR 50. UPI ID: 9876543210@bank").reference == null;
+    assert !PaymentAlert.parse("INR 200. Paid INR 200 to Cafe from XX4321").eligible;
+    assert !PaymentAlert.parse("Paid ₹50 from XX1234 to Cafe. UTR 123456. UTR 456789").eligible;
     PaymentAlert q = PaymentAlert.parse("INR 500.00 credited to A/c XX2222 from Rahul for EMI");
     assert q != null
         && q.direction.equals("in")

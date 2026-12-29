@@ -62,6 +62,7 @@ import {
   insert,
   bulkInsert,
   writeRows,
+  referenceWrites,
   validateCardDates,
   tables,
   assert,
@@ -390,7 +391,12 @@ export function createApp(env: Env) {
               (!f.category_id || t.category_id === f.category_id) &&
               (!f.type || t.type === f.type) &&
               (!f.search ||
-                [t.note, ...t.tags, data.categories.find((c) => c.id === t.category_id)?.name ?? '']
+                [
+                  t.note,
+                  t.payment_reference,
+                  ...t.tags,
+                  data.categories.find((c) => c.id === t.category_id)?.name ?? '',
+                ]
                   .join(' ')
                   .toLowerCase()
                   .includes(f.search.toLowerCase())),
@@ -602,11 +608,12 @@ export function createApp(env: Env) {
     checkCapture(data, capture, b, b.kind === 'received' ? 'emi_collection' : 'emi_return');
     const collection = record({ ...b, loan_id: id }) as LoanCollection;
     if (capture.id) collection.id = capture.id;
+    if (capture.reference) collection.payment_reference = capture.reference;
     validateDataset({ ...data, loan_collections: [...data.loan_collections, collection] });
     // Check both histories in the write so two simultaneous returns cannot
     // spend the same advance, even if their reads saw identical balances.
     const storedLoan = storageId(userId, id);
-    const result = await env.DB.prepare(
+    const statement = env.DB.prepare(
       `INSERT INTO loan_collections
       (id,user_id,loan_id,account_id,date,kind,amount,note,created_at)
       SELECT ?,?,?,?,?,?,?,?,?
@@ -614,25 +621,27 @@ export function createApp(env: Env) {
         AND (SELECT count(*) FROM loan_payments WHERE loan_id=?)=?
         AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND archived=0)
         AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND archived=0)`,
-    )
-      .bind(
-        storageId(userId, collection.id),
-        userId,
-        storedLoan,
-        storageId(userId, b.account_id),
-        b.date,
-        b.kind,
-        b.amount,
-        b.note,
-        collection.created_at,
-        storedLoan,
-        detail.collections.length,
-        storedLoan,
-        data.loan_payments.filter((p) => p.loan_id === id).length,
-        storedLoan,
-        storageId(userId, b.account_id),
-      )
-      .run();
+    ).bind(
+      storageId(userId, collection.id),
+      userId,
+      storedLoan,
+      storageId(userId, b.account_id),
+      b.date,
+      b.kind,
+      b.amount,
+      b.note,
+      collection.created_at,
+      storedLoan,
+      detail.collections.length,
+      storedLoan,
+      data.loan_payments.filter((p) => p.loan_id === id).length,
+      storedLoan,
+      storageId(userId, b.account_id),
+    );
+    const [result] = await env.DB.batch([
+      statement,
+      ...referenceWrites(env.DB, userId, 'loan_collections', [collection]),
+    ]);
     assert(result.meta.changes, 'Refresh the loan and check the latest payments');
     return res.status(201).json(collection);
   });
@@ -716,6 +725,7 @@ export function createApp(env: Env) {
       }),
     );
     if (capture.id) tx.id = capture.id;
+    if (capture.reference) tx.payment_reference = capture.reference;
     const payment = record({
       loan_id: id,
       transaction_id: tx.id,
@@ -727,7 +737,7 @@ export function createApp(env: Env) {
       interest,
     }) as Payment;
     await env.DB.batch([
-      insert(env.DB, res.locals.user.id, 'transactions', tx),
+      ...writeRows(env.DB, res.locals.user.id, 'transactions', [tx]),
       insert(env.DB, res.locals.user.id, 'loan_payments', payment),
     ]);
     return res.status(201).json(payment);
@@ -797,9 +807,10 @@ export function createApp(env: Env) {
           'Review this possible duplicate investment first.',
         );
         row.id = capture.id;
+        if (capture.reference) row.payment_reference = capture.reference;
       }
       validateDataset({ ...data, [table]: [...data[table], row] } as Dataset);
-      await insert(env.DB, res.locals.user.id, table, row).run();
+      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row]));
       return res.status(201).json(row);
     });
     app.delete(`${prefix}/${path}/:id/${suffix}/:childId`, async (req, res) => {
@@ -842,7 +853,12 @@ export function createApp(env: Env) {
         (!f.account_id || t.account_id === f.account_id || t.to_account_id === f.account_id) &&
         (!f.category_id || t.category_id === f.category_id) &&
         (!f.search ||
-          [t.note, ...t.tags, data.categories.find((c) => c.id === t.category_id)?.name ?? '']
+          [
+            t.note,
+            t.payment_reference,
+            ...t.tags,
+            data.categories.find((c) => c.id === t.category_id)?.name ?? '',
+          ]
             .join(' ')
             .toLowerCase()
             .includes(f.search.toLowerCase())),
@@ -857,6 +873,7 @@ export function createApp(env: Env) {
       'category',
       'note',
       'tags',
+      'payment_reference',
     ];
     const csv = [
       header.map(escapeCsv).join(','),
@@ -871,6 +888,7 @@ export function createApp(env: Env) {
           data.categories.find((a) => a.id === t.category_id)?.name ?? '',
           t.note,
           t.tags.join('|'),
+          t.payment_reference ?? '',
         ]
           .map(escapeCsv)
           .join(','),
@@ -1094,9 +1112,14 @@ export function createApp(env: Env) {
     const guard = movementGuard(data);
     const existingIds = approvedDraftIds(data);
     const setup: D1PreparedStatement[] = [];
-    const rows = approval.items.map(({ id, transaction, distinct }): Transaction => {
+    const rows = approval.items.map(({ id, transaction, distinct, reference }): Transaction => {
       assert(!distinct || approval.items.length === 1, 'Review a possible duplicate individually');
-      const row = { ...transaction, id: 'smart_' + id, created_at: now() };
+      const row = {
+        ...transaction,
+        ...(reference && { payment_reference: reference }),
+        id: 'smart_' + id,
+        created_at: now(),
+      };
       assert(
         approval.items.length === 1 || row.type === 'income' || row.type === 'expense',
         'Review transfers and refunds individually',
@@ -1150,6 +1173,13 @@ export function createApp(env: Env) {
       return fail(res, err.status === 404 ? 'NOT_FOUND' : 'VALIDATION', err.message, err.status);
     // Never echo DB errors, request bodies, secrets, or financial records.
     const message = err instanceof Error ? err.message : '';
+    if (/UNIQUE constraint failed: payment_references\./i.test(message))
+      return fail(
+        res,
+        'DUPLICATE_REFERENCE',
+        'This transaction ID is already recorded. Check the original payment.',
+        409,
+      );
     if (/UNIQUE constraint failed: users\.email/i.test(message))
       return fail(res, 'EMAIL_IN_USE', 'An account with this email already exists.', 409);
     if (/loan collection|one_live_plan_agreement/i.test(message))

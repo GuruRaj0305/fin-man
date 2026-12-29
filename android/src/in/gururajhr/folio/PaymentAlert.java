@@ -36,6 +36,31 @@ final class PaymentAlert {
               + " &'.-]{1,58}?)(?=\\s+(?:on|via|using|through|towards|from|to|for|ref|upi|txn|utr|rrn|a/c|account|card|at|inr|rs\\.?|₹)\\b|[.,;:!]|$)");
   private static final Pattern BAL =
       Pattern.compile("(?i)\\b(?:avl|avail(?:able)?|closing)\\.?\\s*bal(?:ance)?\\b");
+  private static final Pattern[] REFERENCE = {
+    Pattern.compile(
+        "(?i)\\b(?:utr|rrn|(?:upi|bank)\\s*ref(?:erence)?)\\s*(?:id|no|number)?\\b[\\s.:#-]*([a-z0-9_-]{6,64})(?![a-z0-9_@-])"),
+    Pattern.compile(
+        "(?i)\\b(?:upi|bank)\\s*(?:txn|transaction)\\s*(?:id|no|number)\\b[\\s.:#-]*([a-z0-9_-]{6,64})(?![a-z0-9_@-])"),
+    Pattern.compile(
+        "(?i)\\b(?:(?:transaction|txn)\\s*(?:id|no|number|ref(?:erence)?)|ref(?:erence)?(?:\\s*(?:id|no|number))?)\\b[\\s.:#-]*([a-z0-9_-]{6,64})(?![a-z0-9_@-])")
+  };
+
+  private static String referenceOf(String text) {
+    for (Pattern pattern : REFERENCE) {
+      Matcher matches = pattern.matcher(text);
+      String found = null;
+      while (matches.find()) {
+        String candidate = matches.group(1).toUpperCase(Locale.ROOT);
+        if (!candidate.matches("(?=.*[0-9])[A-Z0-9]+(?:[-_][A-Z0-9]+)*")) continue;
+        if (found != null && !found.equals(candidate)) return "";
+        found = candidate;
+      }
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  final String reference;
   final long amount, balance;
   final String direction, mask, merchant, description;
   final boolean eligible;
@@ -47,7 +72,9 @@ final class PaymentAlert {
       String mask,
       String merchant,
       String description,
-      boolean eligible) {
+      boolean eligible,
+      String reference) {
+    this.reference = reference;
     this.amount = amount;
     this.balance = balance;
     this.direction = direction;
@@ -75,7 +102,14 @@ final class PaymentAlert {
     Matcher amount = AMOUNT.matcher(parts[0]);
     if (!amount.find()) return null;
     long n = minor(amount.group(1));
-    if (n <= 0 || amount.find()) return null;
+    if (n <= 0) return null;
+    // Some apps repeat the same value in the title and body. Keep it for review only.
+    boolean repeated = false;
+    while (amount.find()) {
+      if (minor(amount.group(1)) != n) return null;
+      repeated = true;
+    }
+    String reference = referenceOf(text);
     boolean incoming = IN.matcher(parts[0]).find(), outgoing = OUT.matcher(parts[0]).find();
     if (incoming == outgoing) return null;
     String direction = incoming ? "in" : "out";
@@ -104,11 +138,21 @@ final class PaymentAlert {
     if (description.isEmpty()) description = incoming ? "Money received" : "Payment";
     boolean eligible =
         !ambiguous
+            && !repeated
+            && !"".equals(reference)
             && !mask.isEmpty()
             && classification.isEmpty()
             && !merchant.isEmpty()
             && !parts[0].contains("@");
-    return new PaymentAlert(n, balance, direction, mask, merchant, description, eligible);
+    return new PaymentAlert(
+        n,
+        balance,
+        direction,
+        mask,
+        merchant,
+        description,
+        eligible,
+        reference == null || reference.isEmpty() ? null : reference);
   }
 
   static boolean withinRule(
