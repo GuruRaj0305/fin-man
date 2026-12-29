@@ -3,17 +3,32 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+# Keep avdmanager and the emulator on the same path across runner SDK updates.
+export ANDROID_USER_HOME="$HOME/.android" ANDROID_EMULATOR_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd" ANDROID_SERIAL=emulator-5580
+mkdir -p "$ANDROID_AVD_HOME"
 image='system-images;android-35;google_apis;x86_64'
 sdkmanager --install 'emulator' "$image" >/dev/null
-echo no | avdmanager create avd -n folio-ci -k "$image" --force
+device="$ANDROID_AVD_HOME/folio-ci.avd"
+echo no | avdmanager create avd -n folio-ci -k "$image" -p "$device" --force
+test -s "$device/config.ini"
+if [[ ! -s "$ANDROID_AVD_HOME/folio-ci.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$device" > "$ANDROID_AVD_HOME/folio-ci.ini"
+fi
+emulator -list-avds | grep -Fx folio-ci
 sudo chown "$(id -u)" /dev/kvm
-emulator -avd folio-ci -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none > "$RUNNER_TEMP/folio-emulator.log" 2>&1 &
-export ANDROID_SERIAL=emulator-5580
+adb start-server
+emulator -avd folio-ci -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -camera-back none > "$RUNNER_TEMP/folio-emulator.log" 2>&1 &
+emulator_pid=$!
 trap 'adb emu kill || true' EXIT
-timeout 240 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done' || {
-  tail -40 "$RUNNER_TEMP/folio-emulator.log"
-  exit 1
-}
+deadline=$((SECONDS + 240))
+until timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+  if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+    tail -40 "$RUNNER_TEMP/folio-emulator.log"
+    exit 1
+  fi
+  sleep 3
+done
 # The test install has a throwaway key. Only the deployment job can sign releases.
 export FOLIO_KEYSTORE="$RUNNER_TEMP/test.p12"
 export FOLIO_KEY_PASSWORD="disposable-test-only"
