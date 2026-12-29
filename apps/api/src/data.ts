@@ -22,6 +22,12 @@ import {
   personalLoanTotals,
   privateLoanTransactions,
 } from '@folio/shared';
+import {
+  collectionBalances,
+  collectionSummary,
+  loanLedger,
+  collectionsForPlans,
+} from './loan-collections';
 
 export const tables = [
   'card_limits',
@@ -35,6 +41,8 @@ export const tables = [
   'contributions',
   'budgets',
   'loan_payments',
+  'loan_collections',
+  'cash_losses',
   'private_loans',
   'private_repayments',
   'private_corrections',
@@ -45,6 +53,8 @@ const referenceKeys = new Set([
   'id',
   'account_id',
   'to_account_id',
+  'proceeds_account_id',
+  'sent_account_id',
   'limit_id',
   'category_id',
   'loan_id',
@@ -75,6 +85,7 @@ export function decode(table: Table, row: Row, userId: number): Row {
   if (table === 'accounts' || table === 'categories') row.archived = !!row.archived;
   if (table === 'accounts') {
     row.rate_estimated = !!row.rate_estimated;
+    row.flexible_cash = !!row.flexible_cash;
     if (row.credit_limit != null) {
       row.type = 'credit_card';
       row.card = {
@@ -117,12 +128,25 @@ export async function loadData(db: D1Database, userId: number): Promise<Dataset>
     }),
     db.prepare('SELECT currency FROM users WHERE id=?').bind(userId),
     db.prepare('SELECT * FROM personal_loan_entries WHERE user_id=?').bind(userId),
+    db
+      .prepare(
+        `SELECT id, CASE WHEN lender_id=? THEN plan_id END AS plan_id, amount, date, status,
+      CASE WHEN borrower_id=? AND borrower_account_id IS NOT NULL THEN disbursed ELSE 0 END AS cash_received
+      FROM personal_loans WHERE plan_id IS NOT NULL AND status IN ('pending','accepted')
+      AND (lender_id=? OR borrower_id=?)`,
+      )
+      .bind(userId, userId, userId, userId),
   ]);
   const data = datasetSchema.parse({
     ...Object.fromEntries(
       tables.map((t, i) => [t, results[i].results.map((r) => decode(t, r, userId))]),
     ),
     currency: results[tables.length].results[0]?.currency ?? 'INR',
+    plan_links: results[tables.length + 2].results.map((r) => ({
+      ...r,
+      plan_id:
+        !r.plan_id || userId === 1 ? r.plan_id : String(r.plan_id).slice(`${userId}:`.length),
+    })),
   });
   data.transactions.push(
     ...privateLoanTransactions(data),
@@ -144,6 +168,13 @@ export async function loadData(db: D1Database, userId: number): Promise<Dataset>
   return data;
 }
 export function accountDeletionReason(data: Dataset, id: string): string | null {
+  if (data.cash_losses.some((l) => l.account_id === id))
+    return 'This wallet has recorded losses. Archive it to keep its history.';
+  if (data.plan_links.some((l) => l.plan_id === id)) return 'This plan has a shared agreement.';
+  if (data.accounts.some((a) => a.proceeds_account_id === id || a.sent_account_id === id))
+    return 'This account has loan funding history. Archive it instead of deleting it.';
+  if (data.loan_collections.some((c) => c.account_id === id || c.loan_id === id))
+    return 'This account has recorded loan collections and cannot be deleted.';
   if (data.transactions.some((t) => t.account_id === id || t.to_account_id === id))
     return 'This account has transactions. Archive it instead of deleting it.';
   if (data.goals.some((goal) => goal.account_id === id))
@@ -304,6 +335,7 @@ export function findAccount(data: Dataset, id: string): Account {
 // must never recalculate an existing agreement.
 export function prepareLoan(a: Account, today: string) {
   if (a.type !== 'loan') return;
+  assert(!a.sent_date || a.sent_date <= today, 'Use today or an earlier date for the transfer');
   assert(!a.balance_date || a.balance_date <= today, 'Balance date cannot be in the future');
   if (a.rate_estimated) {
     assert(
@@ -322,6 +354,7 @@ export function prepareLoan(a: Account, today: string) {
 }
 
 export function validateAccount(a: Account, data: Dataset, updating = false) {
+  assert(!a.flexible_cash || a.type === 'cash', 'Flexible tracking is only available for cash');
   try {
     const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: a.currency });
     assert(
@@ -345,6 +378,31 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
       !/\d{13,19}/.test(a.name.replace(/[ -]/g, '')),
       'Use a nickname and only the last four digits of the card',
     );
+  }
+  if (a.proceeds_account_id || a.sent_account_id || a.sent_date) {
+    assert(
+      a.type === 'loan' &&
+        a.on_behalf_of &&
+        !a.balance_date &&
+        a.proceeds_account_id &&
+        a.sent_account_id &&
+        a.sent_date &&
+        a.start_date &&
+        a.sent_date >= a.start_date,
+      'Check the loan proceeds, transfer accounts and date',
+    );
+    for (const key of ['proceeds_account_id', 'sent_account_id'] as const) {
+      const source = findAccount(data, a[key]!);
+      assert(
+        source.type !== 'loan' && !source.card && source.currency === a.currency,
+        'Choose an eligible account for loan proceeds',
+      );
+      const previous = data.accounts.find((old) => old.id === a.id);
+      assert(
+        !source.archived || previous?.[key] === a[key],
+        'Choose an active account for loan proceeds',
+      );
+    }
   }
   if (a.type === 'loan') {
     assert(a.principal && a.start_date, 'Enter the loan amount and start date');
@@ -395,6 +453,7 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
         !a.opening_paid &&
         !a.rate_estimated &&
         [
+          a.on_behalf_of,
           a.principal,
           a.rate_bps,
           a.tenure_months,
@@ -413,7 +472,10 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
       'Create a separate credit card instead of changing the account type',
     );
     const referenced =
+      data.accounts.some((v) => v.proceeds_account_id === a.id || v.sent_account_id === a.id) ||
       data.transactions.some((t) => t.account_id === a.id || t.to_account_id === a.id) ||
+      data.loan_collections.some((c) => c.account_id === a.id) ||
+      data.cash_losses.some((l) => l.account_id === a.id) ||
       data.goals.some((g) => g.account_id === a.id);
     if (referenced)
       assert(
@@ -421,13 +483,15 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
         'Type and currency cannot change after this account is used',
       );
     const payments = data.loan_payments.filter((p) => p.loan_id === a.id);
-    if (payments.length) {
+    const collected = data.loan_collections.some((c) => c.loan_id === a.id);
+    if (collected) assert(a.on_behalf_of, 'Remove the collections before unlinking this person');
+    if (payments.length || collected) {
       assert(
         old &&
           (
             ['principal', 'financed_fee', 'opening_paid', 'balance_date', 'start_date'] as const
           ).every((k) => old[k] === a[k]),
-        'Remove recorded payments before changing the original loan or opening balance',
+        'Remove recorded payments and collections before changing the original loan or opening balance',
       );
       if (payments.some((p) => p.kind === 'emi' && p.allocation === 'auto'))
         assert(
@@ -439,6 +503,8 @@ export function validateAccount(a: Account, data: Dataset, updating = false) {
 }
 export function validateTransaction(t: Transaction, data: Dataset, importing = false) {
   const a = findAccount(data, t.account_id);
+  assert(t.type !== 'cash_loss', 'Use the cash loss record to manage missing cash');
+  assert(!t.for_loan_id && !t.type.startsWith('emi_'), 'Use the lender loan to record collections');
   if (t.personal_loan_id) {
     assert(
       t.type.startsWith('loan_') &&
@@ -572,12 +638,58 @@ export function validatePrivateLoans(
     );
   }
 }
+export function validateCollections(d: Dataset) {
+  const accounts = new Map(d.accounts.map((a) => [a.id, a]));
+  const ids = new Set(d.transactions.map((t) => t.id));
+  for (const loss of d.cash_losses) {
+    assert(accounts.get(loss.account_id)?.type === 'cash', 'Select a cash wallet for lost cash');
+    assert(!ids.has(loss.id), 'Duplicate loss or transaction ID');
+    ids.add(loss.id);
+  }
+  for (const loan of d.accounts) {
+    if (!loan.proceeds_account_id) continue;
+    for (const id of ['in_' + loan.id, 'out_' + loan.id]) {
+      assert(!ids.has(id) && id.length <= 64, 'Invalid or duplicate loan transfer ID');
+      ids.add(id);
+    }
+  }
+  const totals = new Map<string, number>();
+  for (const c of [...d.loan_collections].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.kind.localeCompare(b.kind),
+  )) {
+    const loan = accounts.get(c.loan_id),
+      account = accounts.get(c.account_id);
+    assert(loan?.type === 'loan' && loan.on_behalf_of, 'Choose a loan taken for someone else');
+    assert(
+      account && !account.card && account.type !== 'loan' && account.currency === loan.currency,
+      'Choose a cash account in the loan currency',
+    );
+    assert(!ids.has(c.id), 'Duplicate collection or transaction ID');
+    ids.add(c.id);
+    assert(
+      !d.plan_links.some((l) => l.plan_id === c.loan_id),
+      'Use the shared agreement to record repayments',
+    );
+    assert(
+      c.date >= (loan.sent_date ?? loanTrackingStart(loan)),
+      'Collections cannot precede the tracking date',
+    );
+    const net = (totals.get(c.loan_id) ?? 0) + (c.kind === 'received' ? c.amount : -c.amount);
+    assert(net >= 0, 'Returns cannot exceed collections. Correct any later returns first.');
+    totals.set(c.loan_id, net);
+  }
+}
 export function validateDataset(d: Dataset) {
   for (const table of tables)
     assert(
       new Set(d[table].map((r) => r.id)).size === d[table].length,
       `Duplicate IDs in ${table}`,
     );
+  assert(d.accounts.length <= 2000, 'A workspace can have up to 2,000 accounts');
+  assert(d.cash_losses.length <= 20000, 'A workspace can have up to 20,000 cash loss entries');
   assert(d.card_limits.length <= 2000, 'A workspace can have up to 2,000 shared limits');
   const names = d.card_limits.map((l) => l.name.toLowerCase());
   assert(new Set(names).size === names.length, 'Choose a different shared limit name');
@@ -587,6 +699,7 @@ export function validateDataset(d: Dataset) {
       'Use a nickname for the shared limit',
     );
   validatePrivateLoans(d);
+  validateCollections(d);
   const catKeys = d.categories.map((c) => `${c.type}:${c.name.toLowerCase()}`);
   assert(new Set(catKeys).size === catKeys.length, 'Duplicate category names');
   d.accounts.forEach((a) => validateAccount(a, d));
@@ -705,17 +818,35 @@ export function loanDetails(data: Dataset, id: string, asOf = '9999-12-31') {
   );
   const outstanding = openingPrincipal(loan) - payments.reduce((s, p) => s + p.principal, 0);
   const forecast = schedule.filter((s) => !s.actual);
+  const collections = collectionsForPlans(data)
+    .filter((c) => c.loan_id === id && c.date <= asOf)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+  const agreement = data.plan_links.find((p) => p.plan_id === id && p.date <= asOf) ?? null;
+  const due = nextLoanDue(start, loan.first_due_date, payments, loan.emi);
+  const nextAmount =
+    outstanding && loan.emi !== null
+      ? Math.min(forecast[0]?.amount ?? loan.emi, loan.emi - due.partial)
+      : null;
   return {
     loan,
+    collections,
+    agreement,
+    coverage: loan.on_behalf_of
+      ? collectionSummary(
+          loan,
+          payments,
+          collections,
+          nextAmount,
+          agreement?.status === 'accepted' ? agreement.amount : undefined,
+        )
+      : null,
     payments,
     schedule,
     outstanding,
     interest_paid: payments.reduce((s, p) => s + p.interest, 0),
     remaining_months: outstanding ? forecast.length || null : 0,
     next_due:
-      outstanding && (loan.first_due_date || loan.emi)
-        ? (forecast[0]?.date ?? nextLoanDue(start, loan.first_due_date, payments, loan.emi).date)
-        : null,
+      outstanding && (loan.first_due_date || loan.emi) ? (forecast[0]?.date ?? due.date) : null,
     progress: ((loan.principal! - outstanding) / loan.principal!) * 100,
   };
 }
@@ -750,7 +881,24 @@ export function holdingDetails(data: Dataset, id: string, asOf = '9999-12-31') {
     stale: !!latest && entries.some((e) => e.date > latest.date),
   };
 }
+// Public activity includes derived cash and loan movements. Keep one canonical
+// record per event in the database and in portable backups.
+export function activityLedger(data: Dataset): Dataset {
+  const ledger = loanLedger(data);
+  if (!data.cash_losses.length) return ledger;
+  const losses = data.cash_losses.map(
+    (loss): Transaction => ({
+      ...loss,
+      type: 'cash_loss',
+      category_id: null,
+      to_account_id: null,
+      tags: [],
+    }),
+  );
+  return { ...ledger, transactions: [...ledger.transactions, ...losses] };
+}
 export function overview(data: Dataset, month: string, today: string) {
+  data = activityLedger(data);
   const currency = data.currency;
   const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0))
     .toISOString()
@@ -767,7 +915,10 @@ export function overview(data: Dataset, month: string, today: string) {
   const tx = data.transactions.filter((t) => t.date <= asOf),
     baseIds = new Set(data.accounts.filter((a) => a.currency === currency).map((a) => a.id));
   const baseTx = tx.filter((t) => baseIds.has(t.account_id));
-  const accounts = data.accounts.map((a) => ({ ...a, balance: accountBalance(a, tx) }));
+  const accounts = data.accounts.map((a) => ({
+    ...a,
+    balance: a.flexible_cash ? null : accountBalance(a, tx),
+  }));
   const loans = data.accounts
     .filter((a) => a.type === 'loan')
     .map((a) => loanDetails(data, a.id, asOf));
@@ -777,7 +928,8 @@ export function overview(data: Dataset, month: string, today: string) {
   const loanOutstanding = loans
     .filter((l) => l.loan.currency === currency && loanTrackingStart(l.loan) <= asOf)
     .reduce((s, l) => s + l.outstanding, 0);
-  const personal = personalLoanTotals(baseTx, asOf, data.private_loans);
+  const personal = personalLoanTotals(baseTx, asOf, data.private_loans, data.plan_links);
+  const coverage = collectionBalances(data, asOf);
   // Split by account before adding balances so an overdrawn account or
   // a card in credit stays visible. Use the same cutoff as net-worth history.
   const balances = {
@@ -790,7 +942,13 @@ export function overview(data: Dataset, month: string, today: string) {
   };
   let cardOutstanding = 0;
   for (const a of accounts) {
-    if (a.type === 'loan' || a.currency !== currency || starts.get(a.id)! > asOf) continue;
+    if (
+      a.balance === null ||
+      a.type === 'loan' ||
+      a.currency !== currency ||
+      starts.get(a.id)! > asOf
+    )
+      continue;
     if (a.type === 'credit_card') {
       if (a.balance < 0) cardOutstanding -= a.balance;
       else balances.card_credit += a.balance;
@@ -801,8 +959,13 @@ export function overview(data: Dataset, month: string, today: string) {
   const money = balances.cash + balances.bank + balances.savings;
   const totalLoans = loanOutstanding + personal.borrowed;
   const assets =
-    money + balances.investment_cash + investmentValue + personal.lent + balances.card_credit;
-  const debt = totalLoans + cardOutstanding + balances.negative_accounts;
+    money +
+    balances.investment_cash +
+    investmentValue +
+    personal.lent +
+    balances.card_credit +
+    coverage.owed;
+  const debt = totalLoans + cardOutstanding + balances.negative_accounts + coverage.credit;
   const monthlyTx = baseTx.filter((t) => t.date.startsWith(month));
   const income = monthlyTx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
     expense = monthlyTx.reduce((s, t) => s + netExpense(t), 0);
@@ -822,11 +985,16 @@ export function overview(data: Dataset, month: string, today: string) {
       .slice(0, 10);
     const cutoff = until < today ? until : today,
       period = baseTx.filter((t) => t.date.startsWith(key) && t.date <= cutoff);
+    const historicalCoverage = collectionBalances(data, cutoff);
     const currentHoldings = data.holdings.map((h) => holdingDetails(data, h.id, cutoff));
     const invested = currentHoldings.reduce((s, h) => s + h.invested, 0),
       value = currentHoldings.reduce((s, h) => s + h.current, 0);
     const relevant = data.accounts.filter(
-      (a) => a.currency === currency && a.type !== 'loan' && starts.get(a.id)! <= cutoff,
+      (a) =>
+        a.currency === currency &&
+        a.type !== 'loan' &&
+        !a.flexible_cash &&
+        starts.get(a.id)! <= cutoff,
     );
     const debt = data.accounts
       .filter((a) => a.currency === currency && a.type === 'loan' && loanTrackingStart(a) <= cutoff)
@@ -855,8 +1023,10 @@ export function overview(data: Dataset, month: string, today: string) {
         ) +
         value -
         debt +
-        personalLoanTotals(baseTx, cutoff, data.private_loans).lent -
-        personalLoanTotals(baseTx, cutoff, data.private_loans).borrowed,
+        historicalCoverage.owed -
+        historicalCoverage.credit +
+        personalLoanTotals(baseTx, cutoff, data.private_loans, data.plan_links).lent -
+        personalLoanTotals(baseTx, cutoff, data.private_loans, data.plan_links).borrowed,
       invested,
       value,
     };
@@ -883,6 +1053,8 @@ export function overview(data: Dataset, month: string, today: string) {
     breakdown: { ...balances, money, total_loans: totalLoans, assets, debt },
     personal_lent: personal.lent,
     personal_borrowed: personal.borrowed,
+    lender_receivable: coverage.owed,
+    lender_advance_credit: coverage.credit,
     income,
     expense,
     savings_rate: income > 0 ? ((income - expense) / income) * 100 : 0,

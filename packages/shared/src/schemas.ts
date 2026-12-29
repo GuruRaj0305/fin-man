@@ -124,6 +124,7 @@ export const accountInput = z
     type: z.enum(['savings', 'bank', 'cash', 'loan', 'investment', 'credit_card']),
     card: cardTerms.optional(),
     opening_balance: signedMinor.default(0),
+    flexible_cash: z.boolean().default(false),
     currency: z
       .string()
       .regex(/^[A-Z]{3}$/)
@@ -140,6 +141,10 @@ export const accountInput = z
     emi: positiveMinor.nullable().default(null),
     start_date: dateSchema.nullable().default(null),
     lender: z.string().trim().max(120).nullable().default(null),
+    on_behalf_of: text.nullable().default(null),
+    proceeds_account_id: idSchema.nullable().default(null),
+    sent_account_id: idSchema.nullable().default(null),
+    sent_date: dateSchema.nullable().default(null),
   })
   .strict();
 export const accountSchema = accountInput.extend(base);
@@ -147,6 +152,16 @@ export const categoryInput = z
   .object({ name: text, type: z.enum(['income', 'expense']), archived: z.boolean().default(false) })
   .strict();
 export const categorySchema = categoryInput.extend(base);
+// This shortcut is resolved to a real wallet on save. It is never a stored ID.
+export const CASH_SHORTCUT = '@cash';
+export const cashLossInput = z
+  .object({
+    account_id: idSchema,
+    date: dateSchema,
+    amount: positiveMinor,
+    note: z.string().trim().max(1000).default(''),
+  })
+  .strict();
 export const transactionInput = z
   .object({
     date: dateSchema,
@@ -169,12 +184,19 @@ export const transactionTypes = [
   'loan_borrowed',
   'loan_repayment_in',
   'loan_repayment_out',
+  'emi_collection',
+  'emi_return',
+  'emi_payment',
+  'emi_proceeds',
+  'emi_forwarded',
+  'cash_loss',
 ] as const;
 export const transactionSchema = transactionInput
   .extend({
     ...base,
     type: z.enum(transactionTypes),
     personal_loan_id: idSchema.optional(),
+    for_loan_id: idSchema.optional(),
     loan_mode: z.enum(['shared', 'private']).optional(),
     note: z.string().trim().max(1200),
   })
@@ -186,6 +208,16 @@ export const transactionSchema = transactionInput
         message: 'Notes must be at most 1000 characters',
       });
   });
+export const collectionInput = z
+  .object({
+    date: dateSchema,
+    amount: positiveMinor,
+    kind: z.enum(['received', 'returned']).default('received'),
+    account_id: idSchema,
+    note: z.string().trim().max(500).default(''),
+  })
+  .strict();
+export const collectionSchema = collectionInput.extend({ ...base, loan_id: idSchema });
 export const paymentInput = z
   .object({
     date: dateSchema,
@@ -333,6 +365,23 @@ export const datasetSchema = z
     categories: z.array(categorySchema).max(2000),
     transactions: z.array(transactionSchema).max(50000),
     loan_payments: z.array(paymentSchema).max(10000),
+    cash_losses: z.array(cashLossInput.extend(base)).max(20000).default([]),
+    loan_collections: z.array(collectionSchema).max(20000).default([]),
+    // Read-only links. A private import never creates or edits a mutual agreement.
+    plan_links: z
+      .array(
+        z
+          .object({
+            id: idSchema,
+            plan_id: idSchema.nullable(),
+            amount: positiveMinor,
+            date: dateSchema,
+            status: z.enum(['accepted', 'pending']),
+            cash_received: minor,
+          })
+          .strict(),
+      )
+      .default([]),
     private_loans: z.array(privateLoanSchema).max(10000).default([]),
     private_repayments: z.array(privateRepaymentSchema).max(20000).default([]),
     private_corrections: z.array(privateCorrectionSchema).max(20000).default([]),
@@ -355,7 +404,7 @@ export const importSchema = z
   })
   .strict()
   .refine((v) => v.confirmation === v.mode.toUpperCase(), 'Confirmation must match import mode');
-export type Account = z.infer<typeof accountSchema> & { balance?: number };
+export type Account = z.infer<typeof accountSchema> & { balance?: number | null };
 export type Category = z.infer<typeof categorySchema>;
 export type Transaction = z.infer<typeof transactionSchema>;
 export type TransactionWithBalances = Transaction & {
@@ -365,12 +414,13 @@ export type TransactionWithBalances = Transaction & {
   to_balance_after: number | null;
 };
 export type Payment = z.infer<typeof paymentSchema>;
+export type LoanCollection = z.infer<typeof collectionSchema>;
 export type Holding = z.infer<typeof holdingSchema>;
 export type Entry = z.infer<typeof entrySchema>;
 export type Valuation = z.infer<typeof valuationSchema>;
 export type Goal = z.infer<typeof goalSchema>;
 export type AccountDetail = {
-  account: Account & { balance: number };
+  account: Account & { balance: number | null };
   stats: {
     income: number;
     expense: number;
@@ -378,6 +428,7 @@ export type AccountDetail = {
     transfer_out: number;
     loan_in: number;
     loan_out: number;
+    cash_lost?: number;
     transaction_count: number;
   };
   goals: Goal[];

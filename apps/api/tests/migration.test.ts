@@ -43,7 +43,11 @@ it('preserves the legacy owner, financial records and sessions while enabling em
         "INSERT INTO loan_payments(id,loan_id,transaction_id,date,kind,amount,principal,interest,created_at) VALUES('old_payment','old_loan','old_emi','2025-02-01','emi',1100,1000,100,'2025-02-01T00:00:00Z')",
       ),
     ]);
-    await applyMigrations(db, ['0010_flexible_loans.sql']);
+    await applyMigrations(db, [
+      '0010_flexible_loans.sql',
+      '0011_loans_for_others.sql',
+      '0012_flexible_cash.sql',
+    ]);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({
       authenticated: true,

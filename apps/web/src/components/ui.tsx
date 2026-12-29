@@ -10,7 +10,16 @@ import {
   type FormEvent,
   type ChangeEventHandler,
 } from 'react';
-import { AlertCircle, ArrowRight, Loader2, X, Plus, Trash2, WalletCards } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Loader2,
+  X,
+  Plus,
+  Trash2,
+  WalletCards,
+} from 'lucide-react';
 import { formatMoney, decimalMoney, toMinor } from '@folio/shared';
 import { useSave } from '../lib';
 import { useCurrency, currencySymbol } from '../currency';
@@ -199,6 +208,9 @@ export function Dialog({
   title,
   children,
   onClose,
+  onBack,
+  headerAction,
+  className = '',
   onSubmit,
   submit = 'Save changes',
   submitVariant = 'primary',
@@ -209,14 +221,18 @@ export function Dialog({
   title: string;
   children: ReactNode;
   onClose: () => void;
+  onBack?: () => void;
+  headerAction?: ReactNode;
+  className?: string;
   onSubmit: (f: FormData) => Promise<unknown>;
-  submit?: string;
+  submit?: string | null;
   submitVariant?: 'primary' | 'danger';
   wide?: boolean;
   showCancel?: boolean;
   submitDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
+    backdropPressed = useRef(false),
     [error, setError] = useState(''),
     [pending, setPending] = useState(false);
   useEffect(() => {
@@ -226,7 +242,7 @@ export function Dialog({
   }, []);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || submitDisabled || !navigator.onLine) return;
+    if (!submit || pending || submitDisabled || !navigator.onLine) return;
     setPending(true);
     setError('');
     try {
@@ -241,47 +257,73 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={wide ? 'wide' : ''}
+      className={wide ? `wide ${className}`.trim() : className}
       onCancel={(event) => {
-        if (pending) event.preventDefault();
+        if (pending || onBack) event.preventDefault();
+        if (pending) return;
+        if (onBack) onBack();
         else onClose();
       }}
+      onPointerDown={(e) => {
+        backdropPressed.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (!pending && e.target === e.currentTarget) onClose();
+        if (!pending && backdropPressed.current && e.target === e.currentTarget) onClose();
       }}
       aria-labelledby="dialog-title"
     >
       <div className="dialog-head">
-        <h2 id="dialog-title">{title}</h2>
+        {onBack && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Back"
+            disabled={pending}
+            onClick={onBack}
+          >
+            <ArrowLeft size={20} />
+          </button>
+        )}
+        <h2 id="dialog-title" tabIndex={onBack || headerAction ? -1 : undefined}>
+          {title}
+        </h2>
+        {headerAction}
         <button className="icon-btn" aria-label="Close dialog" onClick={onClose} disabled={pending}>
           <X size={20} />
         </button>
       </div>
       <form onSubmit={save}>
-        <div className="dialog-body">
+        <div
+          className="dialog-body"
+          ref={(body) => {
+            if (body) body.inert = pending;
+          }}
+        >
           {children}
-          {error && (
+          {submit && error && (
             <p className="form-error" role="alert">
               <AlertCircle size={17} />
               {error}
             </p>
           )}
         </div>
-        <div className="dialog-actions">
-          {showCancel && (
-            <button className="btn secondary" type="button" onClick={onClose} disabled={pending}>
-              Cancel
+        {submit && (
+          <div className="dialog-actions">
+            {showCancel && (
+              <button className="btn secondary" type="button" onClick={onClose} disabled={pending}>
+                Cancel
+              </button>
+            )}
+            <button
+              className={`btn ${submitVariant}`}
+              type="submit"
+              disabled={pending || submitDisabled || !navigator.onLine}
+            >
+              {pending ? <Loader2 className="spin" size={16} /> : null}
+              {pending ? 'Saving…' : submit}
             </button>
-          )}
-          <button
-            className={`btn ${submitVariant}`}
-            type="submit"
-            disabled={pending || submitDisabled || !navigator.onLine}
-          >
-            {pending ? <Loader2 className="spin" size={16} /> : null}
-            {pending ? 'Saving…' : submit}
-          </button>
-        </div>
+          </div>
+        )}
       </form>
     </dialog>
   );

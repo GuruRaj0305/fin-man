@@ -156,7 +156,11 @@ export function Dashboard() {
             </summary>
             <BalanceRow to="/accounts" label="Bank accounts" value={breakdown.bank} />
             <BalanceRow to="/accounts" label="Savings" value={breakdown.savings} />
-            <BalanceRow to="/accounts" label="Cash" value={breakdown.cash} />
+            <BalanceRow
+              to="/accounts"
+              label={data.accounts.some((a) => a.flexible_cash) ? 'Tracked cash' : 'Cash'}
+              value={breakdown.cash}
+            />
           </details>
           <BalanceRow
             icon={TrendingUp}
@@ -178,6 +182,14 @@ export function Dashboard() {
             label="Owed to me"
             value={view.personal_lent}
           />
+          {view.lender_receivable > 0 && (
+            <BalanceRow
+              icon={HandCoins}
+              to="/loans"
+              label="Loans taken for others"
+              value={view.lender_receivable}
+            />
+          )}
           {breakdown.card_credit > 0 && (
             <BalanceRow
               icon={CreditCard}
@@ -217,6 +229,9 @@ export function Dashboard() {
             label="Credit card debt"
             value={view.card_outstanding}
           />
+          {view.lender_advance_credit > 0 && (
+            <BalanceRow to="/loans" label="Extra EMI advances" value={view.lender_advance_credit} />
+          )}
           {(overdue > 0 || nextDue) && (
             <div className="worth-dates">
               {overdue > 0 && (
@@ -295,7 +310,7 @@ export function Dashboard() {
                     <strong>
                       {t.note ||
                         data.categories.find((c) => c.id === t.category_id)?.name ||
-                        'Transfer'}
+                        transactionLabels[t.type]}
                     </strong>
                     <small>
                       {data.accounts.find((a) => a.id === t.account_id)?.name} <span>·</span>{' '}
@@ -306,7 +321,10 @@ export function Dashboard() {
                     <strong className={isIncoming(t.type) ? 'positive' : ''}>
                       {isIncoming(t.type)
                         ? '+'
-                        : t.type === 'expense' || t.personal_loan_id
+                        : t.type === 'expense' ||
+                            t.type === 'cash_loss' ||
+                            t.personal_loan_id ||
+                            t.for_loan_id
                           ? '−'
                           : ''}
                       <Money value={t.amount} />
@@ -317,7 +335,9 @@ export function Dashboard() {
                         : data.accounts.find((a) => a.id === t.to_account_id)?.card
                           ? 'Card payment'
                           : (data.categories.find((c) => c.id === t.category_id)?.name ??
-                            (t.personal_loan_id ? transactionLabels[t.type] : 'Between accounts'))}
+                            (t.type === 'cash_loss' || t.personal_loan_id || t.for_loan_id
+                              ? transactionLabels[t.type]
+                              : 'Between accounts'))}
                     </small>
                   </div>
                 </div>

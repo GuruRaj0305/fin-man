@@ -1,5 +1,6 @@
 import type {
   Account,
+  Dataset,
   Transaction,
   TransactionWithBalances,
   Entry,
@@ -50,10 +51,11 @@ function safeBalance(value: bigint): number {
 
 /** Derive the complete ledger before applying any display filters or pagination. */
 export function transactionBalanceHistory(
-  accounts: readonly Pick<Account, 'id' | 'opening_balance'>[],
+  accounts: readonly (Pick<Account, 'id' | 'opening_balance'> & { flexible_cash?: boolean })[],
   transactions: readonly Transaction[],
   asOf = '9999-12-31',
 ): TransactionWithBalances[] {
+  const flexible = new Set(accounts.filter((a) => a.flexible_cash).map((a) => a.id));
   const balances = new Map(
     accounts.map((account) => [account.id, BigInt(account.opening_balance)]),
   );
@@ -93,10 +95,12 @@ export function transactionBalanceHistory(
     }
     return {
       ...t,
-      balance_before: safeBalance(before),
-      balance_after: safeBalance(after),
-      to_balance_before: toBefore === null ? null : safeBalance(toBefore),
-      to_balance_after: toAfter === null ? null : safeBalance(toAfter),
+      balance_before: flexible.has(t.account_id) ? null : safeBalance(before),
+      balance_after: flexible.has(t.account_id) ? null : safeBalance(after),
+      to_balance_before:
+        toBefore === null || flexible.has(t.to_account_id!) ? null : safeBalance(toBefore),
+      to_balance_after:
+        toAfter === null || flexible.has(t.to_account_id!) ? null : safeBalance(toAfter),
     };
   });
 }
@@ -104,6 +108,8 @@ export function isIncoming(type: Transaction['type']) {
   return (
     type === 'refund' ||
     type === 'income' ||
+    type === 'emi_collection' ||
+    type === 'emi_proceeds' ||
     type === 'loan_borrowed' ||
     type === 'loan_repayment_in'
   );
@@ -117,16 +123,28 @@ export const transactionLabels: Record<Transaction['type'], string> = {
   loan_borrowed: 'Money borrowed',
   loan_repayment_in: 'Repayment received',
   loan_repayment_out: 'Repayment sent',
+  emi_collection: 'EMI collected',
+  emi_return: 'Advance returned',
+  cash_loss: 'Lost cash',
+  emi_payment: 'Paid for someone else',
+  emi_proceeds: 'Loan proceeds',
+  emi_forwarded: 'Forwarded loan',
 };
 export function personalLoanTotals(
   transactions: readonly Transaction[],
   asOf = '9999-12-31',
   privateLoans: readonly PrivateLoanRecord[] = [],
+  links: Dataset['plan_links'] = [],
 ) {
   let lent = 0n,
     borrowed = 0n;
+  const linked = new Set(links.filter((l) => l.plan_id).map((l) => l.id));
+  for (const link of links) {
+    if (!link.plan_id && link.status === 'accepted' && link.date <= asOf)
+      borrowed += BigInt(link.amount - link.cash_received);
+  }
   for (const t of transactions) {
-    if (t.date > asOf) continue;
+    if (t.date > asOf || (t.personal_loan_id && linked.has(t.personal_loan_id))) continue;
     if (t.type === 'loan_lent') lent += BigInt(t.amount);
     if (t.type === 'loan_repayment_in') lent -= BigInt(t.amount);
     if (t.type === 'loan_borrowed') borrowed += BigInt(t.amount);
@@ -221,7 +239,7 @@ export function nextLoanDue(
     }
     if (addMonths(anchor, offset) < payment.date) offset++;
   }
-  return { anchor, offset, date: addMonths(anchor, offset) };
+  return { anchor, offset, partial, date: addMonths(anchor, offset) };
 }
 export function amortization(
   principal: number,

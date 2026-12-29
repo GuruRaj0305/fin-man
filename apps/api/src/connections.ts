@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   connectionInput,
   personSearch,
+  positiveMinor,
   PERSON_SEARCH_EMAIL_ERROR,
   personalLoanInput,
   personalRepaymentInput,
@@ -40,6 +41,8 @@ type LoanRow = {
   note: string;
   lender_account_id: string | null;
   borrower_account_id: string | null;
+  plan_id: string | null;
+  disbursed: number | null;
   status: PersonalLoan['status'];
   created_at: string;
   responded_at: string | null;
@@ -149,6 +152,18 @@ export function createConnectionRoutes(env: Env) {
       const outstanding = l.status === 'accepted' ? l.amount - repaid : 0;
       return {
         tracking: 'shared',
+        ...(l.plan_id
+          ? {
+              funding:
+                userId === l.lender_id || (!l.borrower_account_id && l.status !== 'pending')
+                  ? ('opening' as const)
+                  : ('payment' as const),
+              installment: {
+                plan_id: userId === l.lender_id ? portable(l.plan_id, userId) : null,
+                disbursed: l.disbursed!,
+              },
+            }
+          : {}),
         id: l.id,
         connection_id: l.connection_id,
         creator_id: l.creator_id,
@@ -379,6 +394,94 @@ export function createConnectionRoutes(env: Env) {
       userId = res.locals.user.id;
     await loan(id, userId);
     return res.json(await respond(id, userId, res.locals.today));
+  });
+  routes.post('/loans/:id/share', async (req, res) => {
+    const userId = res.locals.user.id;
+    const b = z
+      .object({
+        id: z.string().uuid(),
+        connection_id: idSchema,
+        amount: positiveMinor,
+        note: z.string().trim().max(1000).default(''),
+      })
+      .strict()
+      .parse(req.body);
+    const planId = storageId(userId, idSchema.parse(req.params.id));
+    const plan = await db
+      .prepare(
+        `SELECT principal,opening_paid,financed_fee,balance_date,
+      COALESCE((SELECT SUM(interest) FROM loan_payments WHERE loan_id=accounts.id),0) AS interest_paid,
+      COALESCE(sent_date,balance_date,start_date) AS date,currency FROM accounts WHERE id=? AND user_id=?
+      AND type='loan' AND on_behalf_of IS NOT NULL AND archived=0`,
+      )
+      .bind(planId, userId)
+      .first<{
+        principal: number;
+        opening_paid: number;
+        financed_fee: number;
+        interest_paid: number;
+        balance_date: string | null;
+        date: string;
+        currency: string;
+      }>();
+    assert(
+      plan && plan.date <= res.locals.today,
+      'Choose an active loan already taken for someone else',
+    );
+    assert(
+      b.amount >= plan.principal - plan.opening_paid + plan.interest_paid,
+      'Include the starting principal and interest already paid',
+    );
+    const link = await connection(b.connection_id, userId);
+    assert(link.status === 'accepted', 'Choose a current connection');
+    const borrower = link.requester_id === userId ? link.recipient_id : link.requester_id;
+    const prior = await db
+      .prepare('SELECT * FROM personal_loans WHERE id=?')
+      .bind(b.id)
+      .first<LoanRow>();
+    if (prior) {
+      assert(
+        prior.plan_id === planId &&
+          prior.borrower_id === borrower &&
+          prior.amount === b.amount &&
+          prior.note === b.note,
+        'This request ID has already been used',
+      );
+      return res.json(await respond(b.id, userId, res.locals.today));
+    }
+    assert(
+      await db
+        .prepare('SELECT 1 FROM users WHERE id=? AND currency=?')
+        .bind(borrower, plan.currency)
+        .first(),
+      'Both people must use the same currency for a shared loan',
+    );
+    if (!(await rate(userId, 'loan', 30, 3600)))
+      return res.status(429).json({
+        error: { code: 'RATE_LIMIT', message: 'Too many loan requests. Try again later.' },
+      });
+    await db
+      .prepare(
+        `INSERT INTO personal_loans
+      (id,connection_id,creator_id,lender_id,borrower_id,amount,currency,date,note,status,created_at,plan_id,disbursed)
+      VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?)`,
+      )
+      .bind(
+        b.id,
+        link.id,
+        userId,
+        userId,
+        borrower,
+        b.amount,
+        plan.currency,
+        plan.date,
+        b.note,
+        stamp(),
+        planId,
+        plan.balance_date ? 0 : plan.principal - plan.financed_fee,
+      )
+      .run();
+    return res.status(201).json(await respond(b.id, userId, res.locals.today));
   });
   routes.post('/personal-loans', async (req, res) => {
     const b = personalLoanInput.parse(req.body),
@@ -629,7 +732,10 @@ export function createConnectionRoutes(env: Env) {
       old = await loan(id, userId);
     const action = z.enum(['accept', 'reject', 'cancel']).parse(req.params.action),
       next = action === 'accept' ? 'accepted' : action === 'reject' ? 'rejected' : 'cancelled';
-    const b = action === 'accept' ? loanAcceptInput.parse(req.body) : empty.parse(req.body);
+    const opening = !!old.plan_id && !req.body?.account_id;
+    const b =
+      action === 'accept' && !opening ? loanAcceptInput.parse(req.body) : empty.parse(req.body);
+    const chosen = opening ? null : (b as { account_id: string }).account_id;
     assert(
       action === 'cancel' ? old.creator_id === userId : old.creator_id !== userId,
       'Only the request recipient can accept or reject it; only its sender can cancel it',
@@ -637,7 +743,7 @@ export function createConnectionRoutes(env: Env) {
     if (old.status === next) {
       if (action === 'accept')
         assert(
-          storageId(userId, (b as { account_id: string }).account_id) ===
+          (chosen ? storageId(userId, chosen) : null) ===
             (userId === old.lender_id ? old.lender_account_id : old.borrower_account_id),
           'This request was already accepted with another account',
         );
@@ -646,11 +752,11 @@ export function createConnectionRoutes(env: Env) {
     assert(old.status === 'pending', 'This loan request has already been resolved');
     if (action === 'accept') {
       assert(old.date <= res.locals.today, 'The payment date is in the future in your time zone');
-      const accountId = await account(
-        (b as { account_id: string }).account_id,
-        userId,
-        old.currency,
+      assert(
+        !old.plan_id || !chosen || old.disbursed,
+        'An existing balance has no new cash receipt',
       );
+      const accountId = chosen ? await account(chosen, userId, old.currency) : null;
       const column = userId === old.lender_id ? 'lender_account_id' : 'borrower_account_id';
       const result = await db
         .prepare(

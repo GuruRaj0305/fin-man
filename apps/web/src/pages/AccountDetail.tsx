@@ -5,6 +5,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Pencil } from 'lucide-react';
 import type { AccountDetail as AccountDetailData } from '@folio/shared';
 import { useWorkspace } from '../App';
 import { api, ApiError, displayDate, useSave } from '../lib';
+import { CashSummary, RecordLoss } from '../components/CashWallet';
 import { AccountDialog, archiveAccount } from '../components/forms';
 import {
   DeleteButton,
@@ -65,10 +66,20 @@ export function AccountDetail({ cardPage = false }: { cardPage?: boolean }) {
       {back}
       <PageHeading
         eyebrow={
-          cardPage ? (account.archived ? 'ARCHIVED CREDIT CARD' : 'CREDIT CARD') : 'YOUR ACCOUNT'
+          account.flexible_cash
+            ? 'FLEXIBLE CASH'
+            : cardPage
+              ? account.archived
+                ? 'ARCHIVED CREDIT CARD'
+                : 'CREDIT CARD'
+              : 'YOUR ACCOUNT'
         }
         title={account.name}
-        description={`${stats.transaction_count} ${stats.transaction_count === 1 ? 'transaction' : 'transactions'} recorded`}
+        description={
+          account.flexible_cash
+            ? 'Log cash as you go. No balance to maintain.'
+            : `${stats.transaction_count} ${stats.transaction_count === 1 ? 'transaction' : 'transactions'} recorded`
+        }
         action={
           <div className="heading-actions">
             <button
@@ -117,6 +128,10 @@ export function AccountDetail({ cardPage = false }: { cardPage?: boolean }) {
       )}
       {account.card ? (
         <CardActivity account={account} />
+      ) : account.flexible_cash ? (
+        <section className="panel cash-activity">
+          <CashSummary wallet={account} stats={stats} />
+        </section>
       ) : (
         <>
           <section className="panel account-detail-summary">
@@ -129,6 +144,7 @@ export function AccountDetail({ cardPage = false }: { cardPage?: boolean }) {
                 Opening balance{' '}
                 <Money value={account.opening_balance} currency={account.currency} />
               </p>
+              {account.type === 'cash' && <RecordLoss wallet={account} />}
             </div>
             <dl className="account-detail-meta">
               <div>
@@ -156,10 +172,13 @@ export function AccountDetail({ cardPage = false }: { cardPage?: boolean }) {
             {[
               { label: 'Total income', amount: stats.income },
               { label: 'Total expenses', amount: stats.expense },
+              ...(account.type === 'cash'
+                ? [{ label: 'Total lost cash', amount: stats.cash_lost ?? 0 }]
+                : []),
               { label: 'Transfers received', amount: stats.transfer_in },
               { label: 'Transfers sent', amount: stats.transfer_out },
-              { label: 'Personal loan payments received', amount: stats.loan_in },
-              { label: 'Personal loan payments sent', amount: stats.loan_out },
+              { label: 'Loan payments received', amount: stats.loan_in },
+              { label: 'Loan payments sent', amount: stats.loan_out },
             ].map((metric) => (
               <div className="panel metric" key={metric.label}>
                 <small>{metric.label}</small>

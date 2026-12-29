@@ -379,6 +379,7 @@ for (const width of [1440, 390]) {
     const originalUrl = page.url();
     const note = `Retained draft ${width}`;
     await page.getByRole('button', { name: 'Quick add transaction', exact: true }).click();
+    if (width === 390) await page.getByRole('button', { name: 'Full form' }).click();
     const submit = page
       .getByRole('dialog')
       .getByRole('button', { name: 'Add transaction', exact: true });
@@ -590,6 +591,7 @@ for (const width of [1440, 390]) {
     await expect(expenseRow).toContainText('archived');
     await expenseTab.close();
     await page.getByRole('button', { name: 'Quick add transaction', exact: true }).click();
+    if (width === 390) await page.getByRole('button', { name: 'Full form' }).click();
     await refresh();
     await page.getByRole('combobox', { name: 'Category', exact: true }).fill(expenseName);
     await expect(

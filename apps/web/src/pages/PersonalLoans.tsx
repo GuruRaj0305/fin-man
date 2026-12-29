@@ -46,7 +46,7 @@ export function LoanNavigation() {
   );
 }
 export function PersonalLoans() {
-  const { user } = useWorkspace(),
+  const { user, current } = useWorkspace(),
     [params, setParams] = useSearchParams(),
     [add, setAdd] = useState(!!params.get('connection') || params.has('new')),
     [filter, setFilter] = useState('all'),
@@ -67,6 +67,19 @@ export function PersonalLoans() {
       (l.status === 'pending' && l.creator_id !== user.id) ||
       l.repayments.some((p) => p.status === 'pending' && p.proposer_id !== user.id) ||
       l.reversals.some((p) => p.status === 'pending' && p.requester_id !== user.id);
+  const plans = current.loans.filter((l) => l.coverage && !l.agreement);
+  const visiblePlans = plans.filter(
+    (l) =>
+      (l.loan.on_behalf_of + ' ' + l.loan.name)
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()) &&
+      [
+        'all',
+        'lent',
+        'private',
+        l.outstanding || l.coverage!.balance ? 'active' : 'settled',
+      ].includes(filter),
+  );
   const visible = rows.filter(
     (l) =>
       (filter === 'all' ||
@@ -100,12 +113,13 @@ export function PersonalLoans() {
                 loans.data
                   ? rows
                       .filter((l) => l.lender.id === user.id)
-                      .reduce((n, l) => n + l.outstanding, 0)
+                      .reduce((n, l) => n + l.outstanding, 0) +
+                    plans.reduce((n, l) => n + Math.max(0, l.coverage!.balance), 0)
                   : null
               }
             />
           </strong>
-          <span className="muted small">Principal balances · separate from available cash</span>
+          <span className="muted small">Includes private balances and agreed repayments</span>
         </div>
         <div className="panel metric">
           <small>You owe</small>
@@ -160,8 +174,27 @@ export function PersonalLoans() {
           <Loading />
         ) : loans.isError ? (
           <ErrorState error={loans.error} retry={() => void loans.refetch()} />
-        ) : visible.length ? (
+        ) : visible.length || visiblePlans.length ? (
           <div className="personal-loan-grid">
+            {visiblePlans.map(({ loan, coverage }) => (
+              <Link className="personal-loan-card" to={'/loans/' + loan.id} key={loan.id}>
+                <div className="personal-loan-card-head">
+                  <span className="tag">Private EMI plan</span>
+                </div>
+                <h2>{loan.on_behalf_of}</h2>
+                <span className="user-email">{loan.name}</span>
+                <small>{coverage!.balance < 0 ? 'Advance credit' : 'Owed to you now'}</small>
+                <strong className="personal-loan-amount">
+                  <Money value={Math.abs(coverage!.balance)} currency={loan.currency} />
+                </strong>
+                <p>
+                  Net collected <Money value={coverage!.received} currency={loan.currency} />
+                </p>
+                <span className="text-link">
+                  View lender plan <ArrowUpRight size={15} />
+                </span>
+              </Link>
+            ))}
             {visible.map((l) => {
               const lent = l.lender.id === user.id,
                 friend = lent ? l.borrower : l.lender;
@@ -197,11 +230,13 @@ export function PersonalLoans() {
                     />
                   </strong>
                   <p>
-                    {l.funding === 'opening'
-                      ? 'Opening balance'
-                      : lent
-                        ? 'You lent'
-                        : 'You borrowed'}{' '}
+                    {l.installment
+                      ? 'EMI agreement'
+                      : l.funding === 'opening'
+                        ? 'Opening balance'
+                        : lent
+                          ? 'You lent'
+                          : 'You borrowed'}{' '}
                     <Money value={l.amount} currency={l.currency} /> · {displayDate(l.date)}
                   </p>
                   {l.due_date && (
@@ -318,7 +353,13 @@ export function PersonalLoanDetail() {
       />
       <div className="metric-grid three">
         <div className="panel metric">
-          <small>{l.funding === 'opening' ? 'Opening balance' : 'Original amount'}</small>
+          <small>
+            {l.installment
+              ? 'Agreed total'
+              : l.funding === 'opening'
+                ? 'Opening balance'
+                : 'Original amount'}
+          </small>
           <strong>
             <Money value={l.amount} currency={l.currency} />
           </strong>
@@ -330,7 +371,13 @@ export function PersonalLoanDetail() {
           </strong>
         </div>
         <div className="panel metric">
-          <small>{l.status === 'pending' ? 'Awaiting agreement' : 'Outstanding principal'}</small>
+          <small>
+            {l.status === 'pending'
+              ? 'Awaiting agreement'
+              : l.installment
+                ? 'Remaining agreement'
+                : 'Outstanding principal'}
+          </small>
           <strong>
             {l.status === 'pending' ? '—' : <Money value={l.outstanding} currency={l.currency} />}
           </strong>
@@ -338,7 +385,13 @@ export function PersonalLoanDetail() {
       </div>
       <section className="panel social-panel">
         <SectionTitle
-          title={privateRecord ? 'Private loan record' : 'Loan agreement'}
+          title={
+            l.installment
+              ? 'EMI agreement'
+              : privateRecord
+                ? 'Private loan record'
+                : 'Loan agreement'
+          }
           description={
             privateRecord
               ? 'Only you manage this record. No approval or Folio account is required for the other party.'
@@ -359,7 +412,9 @@ export function PersonalLoanDetail() {
             <dd>
               {data.accounts.find((a) => a.id === l.own_account_id)?.name ??
                 (l.funding === 'opening'
-                  ? 'No cash movement (opening balance)'
+                  ? l.installment?.plan_id
+                    ? 'See lender plan'
+                    : 'No cash movement (opening balance)'
                   : l.status === 'pending'
                     ? 'Choose when accepting'
                     : 'Not recorded')}
@@ -367,15 +422,40 @@ export function PersonalLoanDetail() {
           </div>
           <div>
             <dt>Interest & fees</dt>
-            <dd>{privateRecord ? 'Record separately; principal tracked here' : 'Interest-free'}</dd>
+            <dd>
+              {l.installment
+                ? 'Included in the agreed total'
+                : privateRecord
+                  ? 'Record separately; principal tracked here'
+                  : 'Interest-free'}
+            </dd>
           </div>
         </dl>
+        {l.installment && (
+          <p>
+            {lent
+              ? 'You remain responsible for paying the lender. '
+              : 'Your friend pays the lender. Confirm repayments here. '}
+            {l.installment.disbursed > 0 && (
+              <>
+                Amount disbursed <Money value={l.installment.disbursed} />.{' '}
+              </>
+            )}
+            {l.installment.plan_id && (
+              <Link className="text-link" to={'/loans/' + l.installment.plan_id}>
+                View lender plan
+              </Link>
+            )}
+          </p>
+        )}
         {l.note && <p className="shared-note">{l.note}</p>}
         {l.status === 'pending' && (
           <>
             <p className="hint">
-              Awaiting {l.creator_id === user.id ? `${friend.name}’s` : 'your'} approval. Balances
-              stay unchanged until both people agree that the payment happened.
+              Awaiting {l.creator_id === user.id ? `${friend.name}’s` : 'your'} approval.{' '}
+              {l.installment
+                ? 'The agreement starts when you both accept the total.'
+                : 'Balances stay unchanged until both people agree that the payment happened.'}
             </p>
             <div className="social-actions">
               {l.creator_id !== user.id ? (

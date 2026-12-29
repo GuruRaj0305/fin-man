@@ -2,6 +2,8 @@ import express, { type ErrorRequestHandler, type Request, type Response } from '
 import { z, ZodError, type ZodTypeAny } from 'zod';
 import {
   accountInput,
+  cashLossInput,
+  CASH_SHORTCUT,
   cardLimitInput,
   categoryInput,
   transactionInput,
@@ -11,7 +13,10 @@ import {
   goalInput,
   contributionInput,
   budgetInput,
+  collectionInput,
   paymentInput,
+  isIncoming,
+  type LoanCollection,
   currencyInput,
   importSchema,
   transactionQuery,
@@ -43,6 +48,7 @@ import { createPrivateLoanRoutes, privateTables } from './private-loans';
 import { canonicalizeTags, searchTags } from './tags';
 import {
   loadData,
+  activityLedger,
   accountDeletionReason,
   storageId,
   insert,
@@ -57,6 +63,7 @@ import {
   validateTransaction,
   validateExpenseDate,
   validateDataset,
+  validateCollections,
   validatePrivateLoans,
   loanDetails,
   holdingDetails,
@@ -136,9 +143,8 @@ export function createApp(env: Env) {
       ...query,
     };
   }
-  app.get(`${prefix}/snapshot`, async (req, res) =>
-    res.json(await loadData(env.DB, res.locals.user.id)),
-  );
+  const ledger = async (userId: number) => activityLedger(await loadData(env.DB, userId));
+  app.get(`${prefix}/snapshot`, async (req, res) => res.json(await ledger(res.locals.user.id)));
   app.get(`${prefix}/tags`, async (req, res) => {
     const { exclude, ...params } = req.query;
     const query = tagSearchQuery.parse({
@@ -149,7 +155,7 @@ export function createApp(env: Env) {
   });
   app.get(`${prefix}/accounts/:id`, async (req, res) => {
     const id = parseId(req),
-      data = await loadData(env.DB, res.locals.user.id),
+      data = await ledger(res.locals.user.id),
       account = data.accounts.find((account) => account.id === id);
     if (!account) return fail(res, 'NOT_FOUND', 'Account not found', 404);
     const stats = {
@@ -159,6 +165,7 @@ export function createApp(env: Env) {
       transfer_out: 0,
       loan_in: 0,
       loan_out: 0,
+      ...(account.type === 'cash' ? { cash_lost: 0 } : {}),
       transaction_count: 0,
     };
     const recorded = data.transactions.filter((t) => t.date <= res.locals.today);
@@ -169,8 +176,9 @@ export function createApp(env: Env) {
         else if (transaction.type === 'expense' || transaction.type === 'refund')
           stats.expense += netExpense(transaction);
         else if (transaction.type === 'transfer') stats.transfer_out += transaction.amount;
-        else if (transaction.type === 'loan_borrowed' || transaction.type === 'loan_repayment_in')
-          stats.loan_in += transaction.amount;
+        else if (transaction.type === 'cash_loss')
+          stats.cash_lost = (stats.cash_lost ?? 0) + transaction.amount;
+        else if (isIncoming(transaction.type)) stats.loan_in += transaction.amount;
         else stats.loan_out += transaction.amount;
       } else if (transaction.type === 'transfer' && transaction.to_account_id === id) {
         stats.transaction_count++;
@@ -183,7 +191,9 @@ export function createApp(env: Env) {
         balance:
           account.type === 'loan'
             ? loanDetails(data, id, res.locals.today).outstanding
-            : accountBalance(account, recorded),
+            : account.flexible_cash
+              ? null
+              : accountBalance(account, recorded),
       },
       stats,
       goals: data.goals.filter((goal) => goal.account_id === id),
@@ -215,7 +225,7 @@ export function createApp(env: Env) {
     const q = z
       .object({ year: z.coerce.number().int().min(1900).max(9999), month: monthSchema.optional() })
       .parse(req.query);
-    const data = await loadData(env.DB, res.locals.user.id),
+    const data = await ledger(res.locals.user.id),
       ids = new Set(data.accounts.filter((a) => a.currency === data.currency).map((a) => a.id));
     const tx = data.transactions.filter(
       (t) =>
@@ -289,27 +299,75 @@ export function createApp(env: Env) {
     return res.json({ ok: true });
   });
 
+  // Resolve the cash shortcut in the same batch as the first transaction.
+  // Opening or cancelling the dialog never creates a wallet.
+  function prepareCash(data: Dataset, table: Table, body: Row, userId: number, today: string) {
+    if (table !== 'transactions' && table !== 'cash_losses') return [];
+    const setup: D1PreparedStatement[] = [];
+    if (body.account_id === CASH_SHORTCUT || body.to_account_id === CASH_SHORTCUT) {
+      const active = data.accounts.find(
+        (a) => a.flexible_cash && !a.archived && a.currency === data.currency,
+      );
+      let id = 'flexible_cash';
+      for (let i = 2; data.accounts.some((a) => a.id === id); i++) id = 'flexible_cash_' + i;
+      const wallet = active ?? {
+        ...accountInput.parse({
+          type: 'cash',
+          name: 'Cash',
+          currency: data.currency,
+          flexible_cash: true,
+        }),
+        id,
+        created_at: now(),
+      };
+      if (body.account_id === CASH_SHORTCUT) body.account_id = wallet.id;
+      if (body.to_account_id === CASH_SHORTCUT) body.to_account_id = wallet.id;
+      if (!active) {
+        data.accounts.push(wallet);
+        setup.push(insert(env.DB, userId, 'accounts', wallet));
+      }
+    }
+    if (table === 'cash_losses') {
+      assert(String(body.date) <= today, 'Cash loss date must be today or earlier');
+      assert(
+        data.accounts.some((a) => a.type === 'cash' && !a.archived && a.id === body.account_id),
+        'Choose an active cash wallet',
+      );
+    }
+    return setup;
+  }
+  const walletRef = z.union([idSchema, z.literal(CASH_SHORTCUT)]);
   const resources: [string, Table, ZodTypeAny][] = [
     ['accounts', 'accounts', accountInput],
     ['categories', 'categories', categoryInput],
-    ['transactions', 'transactions', transactionInput],
+    [
+      'transactions',
+      'transactions',
+      transactionInput.extend({
+        account_id: walletRef,
+        to_account_id: walletRef.nullable().default(null),
+      }),
+    ],
+    ['cash-losses', 'cash_losses', cashLossInput.extend({ account_id: walletRef })],
     ['investments', 'holdings', holdingInput],
     ['goals', 'goals', goalInput],
     ['budgets', 'budgets', budgetInput],
   ];
   for (const [path, table, schema] of resources) {
     app.get(`${prefix}/${path}`, async (req, res) => {
-      const data = await loadData(env.DB, res.locals.user.id),
+      const data = await ledger(res.locals.user.id),
         q =
           table === 'transactions' ? transactionQuery.parse(req.query) : listQuery.parse(req.query);
       let rows: Row[] = [...data[table]];
       if (table === 'accounts')
         rows = data.accounts.map((a) => ({
           ...a,
-          balance: accountBalance(
-            a,
-            data.transactions.filter((t) => t.date <= res.locals.today),
-          ),
+          balance: a.flexible_cash
+            ? null
+            : accountBalance(
+                a,
+                data.transactions.filter((t) => t.date <= res.locals.today),
+              ),
         }));
       if (table === 'transactions') {
         const f = transactionQuery.parse(req.query);
@@ -338,8 +396,9 @@ export function createApp(env: Env) {
         body = schema.parse(input) as Row;
       if (table === 'transactions')
         body.tags = await canonicalizeTags(env.DB, res.locals.user.id, body.tags as string[]);
-      const row = record(body),
-        data = await loadData(env.DB, res.locals.user.id);
+      const data = await loadData(env.DB, res.locals.user.id);
+      const setup = prepareCash(data, table, body, res.locals.user.id, res.locals.today);
+      const row = record(body);
       if (table === 'accounts') {
         assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
         row.currency = data.currency;
@@ -360,7 +419,7 @@ export function createApp(env: Env) {
       if (table === 'transactions')
         validateCardDates(data.accounts, [row as Transaction], res.locals.today);
       validateDataset(candidate);
-      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row]));
+      await env.DB.batch([...setup, ...writeRows(env.DB, res.locals.user.id, table, [row])]);
       return res.status(201).json(row);
     });
     app.put(`${prefix}/${path}/:id`, async (req, res) => {
@@ -382,6 +441,8 @@ export function createApp(env: Env) {
       if (table === 'accounts') {
         assert(!input.currency || input.currency === data.currency, 'Change currency in Settings');
         body.currency = data.currency;
+        if (body.type === 'cash' && input.flexible_cash === undefined)
+          body.flexible_cash = (old as Account).flexible_cash;
         // Older clients omit this field. Explicit null detaches a card.
         const terms = body.card as Account['card'];
         const previous = (old as Account).card;
@@ -389,6 +450,10 @@ export function createApp(env: Env) {
           terms.limit_id = previous.limit_id;
         if (body.type === 'loan' && (old as Account).type === 'loan')
           for (const key of [
+            'on_behalf_of',
+            'proceeds_account_id',
+            'sent_account_id',
+            'sent_date',
             'financed_fee',
             'opening_paid',
             'balance_date',
@@ -397,6 +462,7 @@ export function createApp(env: Env) {
           ] as const)
             if (input[key] === undefined) body[key] = (old as Account)[key];
       }
+      const setup = prepareCash(data, table, body, res.locals.user.id, res.locals.today);
       const row = { ...body, id, created_at: old.created_at };
       if (table === 'accounts') {
         prepareLoan(row as Account, res.locals.today);
@@ -414,7 +480,7 @@ export function createApp(env: Env) {
       if (table === 'transactions')
         validateCardDates(data.accounts, [row as Transaction], res.locals.today);
       validateDataset(candidate);
-      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row], true));
+      await env.DB.batch([...setup, ...writeRows(env.DB, res.locals.user.id, table, [row], true)]);
       return res.json(row);
     });
     app.delete(`${prefix}/${path}/:id`, async (req, res) => {
@@ -453,7 +519,9 @@ export function createApp(env: Env) {
         );
         const payment = data.loan_payments.find((p) => p.transaction_id === id);
         if (payment) {
-          const payments = loanDetails(data, payment.loan_id).payments;
+          const detail = loanDetails(data, payment.loan_id);
+          assert(!detail.loan.on_behalf_of, 'Remove this payment from the lender plan');
+          const payments = detail.payments;
           assert(
             payments.at(-1)?.id === payment.id,
             'Remove newer loan payments first to preserve interest allocation',
@@ -502,6 +570,89 @@ export function createApp(env: Env) {
         .schedule,
     ),
   );
+  app.post(`${prefix}/loans/:id/collections`, async (req, res) => {
+    const userId = res.locals.user.id,
+      id = parseId(req),
+      b = collectionInput.parse(req.body);
+    const data = await loadData(env.DB, userId),
+      detail = loanDetails(data, id, res.locals.today);
+    assert(
+      detail.coverage && !detail.loan.archived,
+      'Choose an active loan taken for someone else',
+    );
+    assert(!detail.agreement, 'Use the shared agreement to confirm collections');
+    assert(b.date <= res.locals.today, 'Use today or an earlier date');
+    assert(
+      data.accounts.some((a) => a.id === b.account_id && !a.archived),
+      'Choose an active account',
+    );
+    if (b.kind === 'returned')
+      assert(b.amount <= detail.coverage.in_hand, 'Return only money held for this loan');
+    else if (!detail.outstanding)
+      assert(b.amount <= detail.coverage.covered, 'Collect only the remaining shortfall');
+    const collection = record({ ...b, loan_id: id }) as LoanCollection;
+    validateDataset({ ...data, loan_collections: [...data.loan_collections, collection] });
+    // Check both histories in the write so two simultaneous returns cannot
+    // spend the same advance, even if their reads saw identical balances.
+    const storedLoan = storageId(userId, id);
+    const result = await env.DB.prepare(
+      `INSERT INTO loan_collections
+      (id,user_id,loan_id,account_id,date,kind,amount,note,created_at)
+      SELECT ?,?,?,?,?,?,?,?,?
+      WHERE (SELECT count(*) FROM loan_collections WHERE loan_id=?)=?
+        AND (SELECT count(*) FROM loan_payments WHERE loan_id=?)=?
+        AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND archived=0)
+        AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND archived=0)`,
+    )
+      .bind(
+        storageId(userId, collection.id),
+        userId,
+        storedLoan,
+        storageId(userId, b.account_id),
+        b.date,
+        b.kind,
+        b.amount,
+        b.note,
+        collection.created_at,
+        storedLoan,
+        detail.collections.length,
+        storedLoan,
+        data.loan_payments.filter((p) => p.loan_id === id).length,
+        storedLoan,
+        storageId(userId, b.account_id),
+      )
+      .run();
+    assert(result.meta.changes, 'Refresh the loan and check the latest payments');
+    return res.status(201).json(collection);
+  });
+  app.delete(`${prefix}/loans/:id/collections/:collectionId`, async (req, res) => {
+    z.object({}).strict().parse(req.body);
+    const userId = res.locals.user.id,
+      id = parseId(req),
+      collectionId = idSchema.parse(req.params.collectionId);
+    const data = await loadData(env.DB, userId);
+    const remaining = data.loan_collections.filter(
+      (c) => c.loan_id !== id || c.id !== collectionId,
+    );
+    if (remaining.length === data.loan_collections.length)
+      return fail(res, 'NOT_FOUND', 'Collection not found', 404);
+    validateCollections({ ...data, loan_collections: remaining });
+    const storedLoan = storageId(userId, id);
+    const result = await env.DB.prepare(
+      `DELETE FROM loan_collections WHERE id=? AND loan_id=? AND user_id=?
+      AND (SELECT count(*) FROM loan_collections WHERE loan_id=?)=?`,
+    )
+      .bind(
+        storageId(userId, collectionId),
+        storedLoan,
+        userId,
+        storedLoan,
+        data.loan_collections.filter((c) => c.loan_id === id).length,
+      )
+      .run();
+    assert(result.meta.changes, 'Refresh the loan and check the latest collections');
+    return res.json({ ok: true });
+  });
   app.post(`${prefix}/loans/:id/payments`, async (req, res) => {
     const id = parseId(req),
       b = paymentInput.parse(req.body),
@@ -644,7 +795,7 @@ export function createApp(env: Env) {
     });
   });
   app.get(`${prefix}/export/transactions.csv`, async (req, res) => {
-    const data = await loadData(env.DB, res.locals.user.id),
+    const data = await ledger(res.locals.user.id),
       f = transactionQuery.parse(req.query);
     const rows = data.transactions.filter(
       (t) =>
@@ -697,6 +848,22 @@ export function createApp(env: Env) {
     const existing = await loadData(env.DB, res.locals.user.id),
       currency = b.mode === 'replace' ? b.backup.data.currency : existing.currency;
     validatePrivateLoans(b.backup.data);
+    assert(
+      b.backup.data.plan_links.every((link) =>
+        existing.plan_links.some((l) => l.id === link.id && l.plan_id === link.plan_id),
+      ),
+      'Shared loan agreements must stay in their original workspaces',
+    );
+    b.backup.data.plan_links = existing.plan_links;
+    for (const loss of b.backup.data.cash_losses)
+      assert(loss.date <= res.locals.today, 'Cash loss date must be today or earlier');
+    for (const c of b.backup.data.loan_collections)
+      assert(c.date <= res.locals.today, 'Collections cannot be future dated');
+    for (const a of b.backup.data.accounts)
+      assert(
+        !a.sent_date || a.sent_date <= res.locals.today,
+        'Loan transfer dates cannot be in the future',
+      );
     for (const row of [...b.backup.data.private_loans, ...b.backup.data.private_repayments])
       assert(
         row.date <= res.locals.today,
@@ -806,6 +973,7 @@ export function createApp(env: Env) {
       ).bind(userId, userId),
     ]);
     const protectedIds = [
+      ...existing.plan_links.flatMap((l) => (l.plan_id ? [storageId(userId, l.plan_id)] : [])),
       ...new Set(
         protectedRows
           .flatMap((r) => r.results)
@@ -915,6 +1083,13 @@ export function createApp(env: Env) {
     const message = err instanceof Error ? err.message : '';
     if (/UNIQUE constraint failed: users\.email/i.test(message))
       return fail(res, 'EMAIL_IN_USE', 'An account with this email already exists.', 409);
+    if (/loan collection|one_live_plan_agreement/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'Check the loan, collection account and any shared agreement.',
+        409,
+      );
     if (/personal loan currency/i.test(message))
       return fail(
         res,

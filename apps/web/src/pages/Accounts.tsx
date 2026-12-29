@@ -18,7 +18,9 @@ import { accountBalance, loanTrackingStart, type Account } from '@folio/shared';
 import { LoanNavigation } from './PersonalLoans';
 import { useWorkspace } from '../App';
 import { useSave, displayDate, today, percent, type LoanView } from '../lib';
+import { CashSummary, RecordLoss } from '../components/CashWallet';
 import { AccountDialog, archiveAccount } from '../components/forms';
+import { LoanCollections, CollectionStatus } from '../components/LoanCollections';
 import { LoanPaymentDialog } from '../components/LoanPaymentDialog';
 import {
   PageHeading,
@@ -108,7 +110,13 @@ export function Accounts() {
                   )}
                 </span>
                 <span className="pill">
-                  {a.archived ? 'Archived' : a.type === 'bank' ? 'Current account' : a.type}
+                  {a.archived
+                    ? 'Archived'
+                    : a.flexible_cash
+                      ? 'Flexible cash'
+                      : a.type === 'bank'
+                        ? 'Current account'
+                        : a.type}
                 </span>
               </div>
               <h2>
@@ -116,12 +124,19 @@ export function Accounts() {
                   {a.name}
                 </Link>
               </h2>
-              <div className="account-balance">
-                <Money value={accountBalance(a, recorded)} currency={a.currency} />
-              </div>
-              <p className="muted small">
-                Opening balance <Money value={a.opening_balance} currency={a.currency} />
-              </p>
+              {a.flexible_cash ? (
+                <CashSummary wallet={a} />
+              ) : (
+                <>
+                  <div className="account-balance">
+                    <Money value={accountBalance(a, recorded)} currency={a.currency} />
+                  </div>
+                  <p className="muted small">
+                    Opening balance <Money value={a.opening_balance} currency={a.currency} />
+                  </p>
+                  {a.type === 'cash' && <RecordLoss wallet={a} />}
+                </>
+              )}
               <div className="card-footer">
                 <Link
                   className="icon-btn"
@@ -182,9 +197,9 @@ export function Accounts() {
       <div className="info-card">
         <WalletCards size={22} />
         <p>
-          Balances include your opening amount and all recorded transactions. Transfers move money
-          between accounts without affecting income or expenses. Investment cash and manually
-          tracked holdings are separate assets.
+          Choose Cash in Quick Add to log spending without maintaining a balance. You can switch a
+          cash wallet between flexible and balance tracking by editing it. Transfers stay separate
+          from income and spending.
         </p>
       </div>
       {(edit || creating) && (
@@ -231,7 +246,7 @@ export function Loans() {
       <PageHeading
         eyebrow="ONE PAYMENT AT A TIME"
         title="Bank & lender loans"
-        description="Track each withdrawal or purchase as its own EMI plan. Use the same lender to see them together."
+        description="Track each withdrawal or purchase as its own EMI plan. For a loan in your name that someone else repays, choose that option when adding the loan."
         action={<AddButton onClick={() => setAdd(true)}>Add loan</AddButton>}
       />
       <LoanNavigation />
@@ -306,6 +321,11 @@ export function Loans() {
                   >
                     <div>
                       <h3>{l.loan.name}</h3>
+                      {l.coverage && (
+                        <small>
+                          For {l.loan.on_behalf_of} · <CollectionStatus detail={l} compact />
+                        </small>
+                      )}
                       <small>
                         {rateLabel(l.loan)} · {displayDate(l.loan.start_date!)}
                       </small>
@@ -426,11 +446,14 @@ export function LoanDetail() {
               Edit loan
             </button>
             {l.outstanding > 0 && loanTrackingStart(l.loan) <= today() && (
-              <AddButton onClick={() => setPay(true)}>Record payment</AddButton>
+              <AddButton onClick={() => setPay(true)}>
+                {l.coverage ? 'Record lender payment' : 'Record payment'}
+              </AddButton>
             )}
           </div>
         }
       />
+      {l.coverage && <LoanCollections detail={l} />}
       <div className="metric-grid loan-metrics">
         <div className="panel metric">
           <small>Outstanding principal</small>
@@ -618,6 +641,13 @@ export function LoanDetail() {
       <DeleteButton
         path={`/accounts/${id}`}
         label="Delete this loan"
+        disabledReason={
+          l.agreement
+            ? 'This plan has a shared agreement.'
+            : l.collections.length
+              ? 'Remove recorded collections first.'
+              : undefined
+        }
         onDone={() => {
           window.location.href = '/loans';
         }}

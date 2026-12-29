@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, afterAll, describe, it, expect } from 'vitest';
+import { beforeAll, beforeEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { type Miniflare } from 'miniflare';
 import {
   backupSchema,
@@ -92,7 +92,15 @@ async function overview(who: Actor) {
   }>('/overview?month=2026-01&today=2026-01-31');
 }
 describe('connections and private discovery', () => {
-  it('requires sign in and exact email lookup, exposes only identity, and rate limits searches', async () => {
+  it('requires sign in and exact email lookup, exposes only identity, and rate limits searches', async ({
+    onTestFinished,
+  }) => {
+    // Keep all 31 searches in one rate limit window, even across a minute boundary.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
     expect((await client(db).request(`/people/search?email=${b.email}`)).status).toBe(401);
     for (const email of ['', 'arvind@gmail', 'arvind@', 'arvind']) {
       const invalid = await a.request(`/people/search?${new URLSearchParams({ email })}`);
@@ -107,6 +115,8 @@ describe('connections and private discovery', () => {
     expect((await a.request('/people/search?search=Borr')).status).toBe(400);
     for (let i = 0; i < 28; i++) await a.data(`/people/search?email=${b.email}`);
     expect((await a.request(`/people/search?email=${b.email}`)).status).toBe(429);
+    clock.mockReturnValue(now + 60_000);
+    expect((await a.request(`/people/search?email=${b.email}`)).status).toBe(200);
   });
   it('requires recipient approval, prevents duplicates and unwanted retries, and enforces membership', async () => {
     expect((await a.request('/connections', 'POST', { user_id: a.userId })).status).toBe(400);

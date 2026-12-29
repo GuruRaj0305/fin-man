@@ -22,6 +22,10 @@ export function readLoanFields(f: FormData) {
   if (opening_paid < 0 || opening_paid > principal)
     throw new Error('The opening amount cannot exceed the financed principal.');
   return {
+    on_behalf_of: str(f, 'on_behalf_of') || null,
+    proceeds_account_id: str(f, 'proceeds_account_id') || null,
+    sent_account_id: str(f, 'sent_account_id') || null,
+    sent_date: str(f, 'sent_date') || null,
     principal,
     financed_fee,
     opening_paid,
@@ -54,7 +58,18 @@ export function LoanFields({
   data: Dataset;
 }) {
   const payments = data.loan_payments.filter((p) => p.loan_id === existing?.id);
-  const locked = payments.length > 0;
+  const shared = data.plan_links.some((l) => l.plan_id === existing?.id);
+  const collected = data.loan_collections.some((c) => c.loan_id === existing?.id);
+  const locked = payments.length > 0 || shared || collected;
+  const [forOther, setForOther] = useState(!!existing?.on_behalf_of);
+  const [viaAccount, setViaAccount] = useState(!!existing?.proceeds_account_id);
+  const fundingAccounts = data.accounts.filter(
+    (a) =>
+      !a.card &&
+      a.type !== 'loan' &&
+      a.currency === data.currency &&
+      (!a.archived || a.id === existing?.proceeds_account_id || a.id === existing?.sent_account_id),
+  );
   const rateLocked = payments.some((p) => p.kind === 'emi' && p.allocation === 'auto');
   const transfer = existing?.principal ? existing.principal - existing.financed_fee : undefined;
   const initialBalance = existing?.balance_date ? openingPrincipal(existing) : undefined;
@@ -200,6 +215,114 @@ export function LoanFields({
               Tracking starts on the balance date. Earlier payments won’t be deducted from your
               accounts again.
             </small>
+          </>
+        )}
+      </div>
+      <div className="loan-opening">
+        <label className="loan-check">
+          <input
+            type="checkbox"
+            checked={forOther}
+            disabled={shared || collected}
+            onChange={(e) => setForOther(e.target.checked)}
+          />
+          I took this loan for someone else
+        </label>
+        {forOther && (
+          <>
+            <small>You owe the lender. Track what you collect and what you pay separately.</small>
+            <Field label="Who is this for?">
+              <input
+                name="on_behalf_of"
+                required
+                readOnly={shared}
+                maxLength={120}
+                defaultValue={existing?.on_behalf_of ?? ''}
+                placeholder="Person’s name"
+              />
+            </Field>
+            {!tracking && (
+              <>
+                <label className="loan-check">
+                  <input
+                    type="checkbox"
+                    checked={viaAccount}
+                    disabled={shared}
+                    onChange={(e) => setViaAccount(e.target.checked)}
+                  />
+                  Record the deposit and transfer
+                </label>
+                {viaAccount ? (
+                  <>
+                    <small>
+                      Record both movements of <Money value={received} /> once. The financed fee
+                      stays in the loan.
+                    </small>
+                    <div className="form-grid">
+                      {(['proceeds_account_id', 'sent_account_id'] as const).map((key) => (
+                        <Field
+                          key={key}
+                          label={key === 'proceeds_account_id' ? 'Loan received into' : 'Sent from'}
+                        >
+                          <select
+                            name={key}
+                            defaultValue={existing?.[key] ?? fundingAccounts[0]?.id ?? ''}
+                            required
+                          >
+                            {fundingAccounts
+                              .filter((a) =>
+                                shared
+                                  ? a.id === existing?.[key]
+                                  : !a.archived || existing?.[key] === a.id,
+                              )
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        </Field>
+                      ))}
+                    </div>
+                    {!fundingAccounts.length && (
+                      <p className="form-error">Add an account to record these movements.</p>
+                    )}
+                    <Field label="Date sent">
+                      <input
+                        type="date"
+                        name="sent_date"
+                        readOnly={shared}
+                        max={today()}
+                        defaultValue={existing?.sent_date ?? today()}
+                        required
+                      />
+                    </Field>
+                  </>
+                ) : (
+                  <small>
+                    Leave this off if they received the money directly or you already recorded it.
+                  </small>
+                )}
+              </>
+            )}
+            {tracking && (
+              <small>
+                Tracking starts with the remaining principal. Earlier instalments are treated as
+                settled between you.
+              </small>
+            )}
+            {!shared && (
+              <small>
+                Starts as a private record. You can share an agreement with a connection from the
+                loan page before recording collections.
+              </small>
+            )}
+            {!!payments.length && !existing?.on_behalf_of && (
+              <small>
+                Existing lender payments will count as amounts you covered, excluded from personal
+                spending.
+              </small>
+            )}
           </>
         )}
       </div>

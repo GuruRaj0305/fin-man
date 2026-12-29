@@ -29,11 +29,12 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
   const earliest = detail.payments.at(-1)?.date ?? loanTrackingStart(loan);
   const automatic = loan.rate_bps === null ? null : monthlyInterest(outstanding, loan.rate_bps);
   const initial =
-    loan.emi === null
+    detail.coverage?.next_amount ??
+    (loan.emi === null
       ? undefined
       : automatic === null
         ? loan.emi
-        : Math.min(loan.emi, outstanding + automatic);
+        : Math.min(loan.emi, outstanding + automatic));
   const [account, setAccount] = useState(''),
     [date, setDate] = useState(today());
   const [kind, setKind] = useState('emi');
@@ -203,8 +204,12 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
         </p>
       )}
       <p className="hint">
-        The full payment is recorded as one expense. Only the principal reduces your debt. Enter
-        payments in date order.
+        {loan.on_behalf_of
+          ? 'This updates the lender balance and the amount you covered for ' +
+            loan.on_behalf_of +
+            '. Collections are recorded separately.'
+          : 'The full payment is recorded as one expense.'}{' '}
+        Only the principal reduces your debt. Enter payments in date order.
       </p>
     </Dialog>
   );

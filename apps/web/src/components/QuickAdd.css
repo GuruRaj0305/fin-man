@@ -1,0 +1,382 @@
+/* The bottom navigation opens this sheet. Stay in the same flow on rotation. */
+dialog.quick-add {
+  width: min(100%, 520px);
+  max-width: 100%;
+  max-height: 95dvh;
+  margin: auto auto 0;
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom);
+  --gutter: clamp(16px, 5vw, 24px);
+}
+.quick-add .dialog-head {
+  padding: 10px calc(var(--gutter) - 8px);
+  gap: 4px;
+  border: 0;
+}
+.quick-add .dialog-head h2 {
+  margin-right: auto;
+  font-size: 18px;
+  font-weight: 600;
+  outline: none;
+}
+.quick-add .dialog-head h2:first-child {
+  margin-left: 8px;
+}
+.quick-add .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+.quick-full,
+.quick-source,
+.quick-add summary,
+.quick-amounts button,
+.quick-dates button,
+.quick-keypad button,
+.quick-summary,
+.quick-row,
+.quick-search,
+.quick-search label,
+.quick-icon,
+.quick-add section button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.quick-full,
+.quick-source,
+.quick-add summary {
+  color: var(--green);
+  font-weight: 500;
+  min-height: 44px;
+}
+.quick-add .dialog-body {
+  padding: 0 var(--gutter) 20px;
+}
+.quick-progress,
+.quick-amounts,
+.quick-dates {
+  display: flex;
+  gap: 8px;
+}
+.quick-progress {
+  gap: 5px;
+  margin-bottom: 18px;
+}
+.quick-progress span {
+  flex: 1;
+  height: 3px;
+  background: var(--line);
+  border-radius: 4px;
+}
+.quick-progress .done {
+  background: var(--green);
+}
+.quick-add .transaction-types {
+  border-radius: 12px;
+  margin: 0;
+}
+.quick-add .transaction-types > button {
+  font-size: 13px;
+  min-height: 44px;
+  border-radius: 9px;
+  padding: 6px 2px;
+  transition: none;
+}
+.quick-add .transaction-types > button.active,
+.quick-dates button[aria-pressed='true'] {
+  background: var(--green);
+  color: var(--card);
+}
+.quick-add .amount-input {
+  justify-content: center;
+  border: none;
+  gap: 6px;
+  min-height: clamp(80px, 13dvh, 116px);
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+}
+.quick-add .amount-input > span {
+  font-size: 25px;
+  color: inherit;
+  padding: 0;
+}
+.quick-add .amount-input input {
+  background: transparent;
+  color: inherit;
+  font-size: clamp(32px, 11vw, 48px);
+  max-width: 85%;
+  padding: 0;
+  text-align: center;
+  box-shadow: none;
+  outline: none;
+}
+.quick-add .amount-input input::placeholder {
+  color: var(--muted);
+}
+.quick-add .amount-input input.long-amount {
+  font-size: clamp(21px, 7vw, 34px);
+}
+.quick-amounts {
+  margin: -4px -4px 12px;
+  padding: 4px;
+  overflow-x: auto;
+}
+.quick-amounts button,
+.quick-dates button {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 9px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  background: var(--hover);
+  color: var(--green);
+}
+.quick-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.quick-keypad button {
+  border-radius: 12px;
+  height: clamp(46px, 7dvh, 62px);
+  font-size: 24px;
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+.quick-add button:not(.btn):not(:disabled):active {
+  background: var(--lime);
+  color: var(--text);
+}
+.quick-add .btn.primary {
+  min-height: 52px;
+  width: 100%;
+  font-size: 15px;
+  border-radius: 12px;
+}
+.quick-add .dialog-actions {
+  padding: 12px var(--gutter) 20px;
+  background: var(--card);
+  border: 0;
+}
+.quick-summary {
+  width: 100%;
+  color: var(--green);
+  min-height: 46px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.quick-summary strong {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.quick-summary.review {
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.quick-summary.review span {
+  width: 100%;
+  font-size: 14px;
+}
+.quick-summary.review strong {
+  font-size: clamp(24px, 8vw, 34px);
+}
+.quick-source {
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.quick-search {
+  margin: 14px 0;
+  gap: 6px;
+}
+.quick-add input,
+.quick-add .field input,
+.quick-add textarea {
+  font-size: 16px;
+}
+.quick-search label {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.quick-search input {
+  padding: 8px 10px 8px 38px;
+  min-height: 44px;
+  border-radius: 11px;
+}
+.quick-search label svg {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+}
+.quick-search .icon-btn,
+.quick-icon {
+  color: var(--green);
+  background: var(--hover);
+  border-radius: 12px;
+}
+.quick-add section {
+  margin-top: 18px;
+}
+.quick-add section h3 {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 9px;
+}
+.quick-categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.quick-add section button,
+.quick-row {
+  justify-content: flex-start;
+  text-align: left;
+  width: 100%;
+  padding: 9px 0;
+  gap: 10px;
+  min-height: 58px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.quick-icon {
+  height: 36px;
+  width: 36px;
+  flex-shrink: 0;
+}
+.quick-add .quick-categories button {
+  border-radius: 13px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.quick-accounts svg:last-child,
+.quick-row > svg,
+.quick-add summary svg:last-child {
+  flex-shrink: 0;
+}
+.quick-accounts button > svg,
+.quick-add summary svg:last-child {
+  color: var(--muted);
+  margin-left: auto;
+}
+.quick-empty {
+  padding: 22px 0;
+  color: var(--muted);
+  text-align: center;
+}
+.quick-row strong {
+  text-align: right;
+  margin-left: auto;
+  font-weight: 550;
+}
+.quick-row > span:nth-child(2),
+.quick-row > svg {
+  color: var(--muted);
+}
+.quick-review .hint {
+  font-size: 12px;
+  margin-top: 10px;
+}
+.quick-dates {
+  margin: 20px 0 12px;
+}
+.quick-dates button {
+  font-size: 13px;
+  padding: 0 4px;
+  transition: none;
+}
+.quick-date-shortcut .field > :not(.form-error) {
+  display: none;
+}
+.quick-date-shortcut .field,
+.quick-review .field:last-child {
+  margin-bottom: 0;
+}
+.quick-add summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+}
+.quick-add summary::-webkit-details-marker {
+  display: none;
+}
+.quick-add details[open] summary {
+  margin-bottom: 10px;
+}
+.quick-add details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.quick-add .field > label,
+.quick-add .field > span {
+  font-size: 13px;
+}
+.quick-add .tag-input .searchable-select-options {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.quick-add .tag-input [role='option'] {
+  min-height: 44px;
+  font-size: 14px;
+}
+@media (max-width: 360px) {
+  .quick-add .quick-categories button {
+    gap: 6px;
+    padding: 6px;
+  }
+  .quick-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .quick-add .transaction-types > button {
+    font-size: 12px;
+  }
+}
+@media (max-height: 630px) {
+  .quick-add .dialog-head {
+    padding-block: 5px;
+  }
+  .quick-progress,
+  .quick-keypad {
+    margin-bottom: 10px;
+  }
+  .quick-add .amount-input {
+    min-height: 64px;
+  }
+  .quick-keypad {
+    gap: 5px;
+  }
+  .quick-keypad button {
+    height: 44px;
+  }
+  .quick-add .dialog-body,
+  .quick-add .dialog-actions {
+    padding-bottom: 12px;
+  }
+}
+.quick-source-options {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.quick-source-options .quick-source {
+  margin: 0;
+  min-width: 0;
+}
+.quick-source-options .quick-cash {
+  flex-shrink: 0;
+  border-radius: 12px;
+  padding: 0 12px;
+  background: var(--hover);
+}
+.quick-cash-hint {
+  margin: 12px 0 0;
+}

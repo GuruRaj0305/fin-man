@@ -439,7 +439,7 @@ function WorkspaceApp({
     overview = useOverview(month, user.id),
     current = useOverview(today().slice(0, 7), user.id),
     [drawer, setDrawer] = useState(false),
-    [quick, setQuick] = useState(false),
+    [quick, setQuick] = useState<'guided' | 'form' | null>(null),
     [logoutError, setLogoutError] = useState(''),
     [install, setInstall] = useState<Event | null>(null);
   const location = useLocation(),
@@ -731,7 +731,8 @@ function WorkspaceApp({
                   <TransactionDialog
                     data={snapshot.data}
                     userId={user.id}
-                    onClose={() => setQuick(false)}
+                    guided={quick === 'guided'}
+                    onClose={() => setQuick(null)}
                   />
                 )}
               </WorkspaceContext.Provider>
@@ -749,7 +750,7 @@ function WorkspaceApp({
         aria-label="Quick add transaction"
         aria-haspopup="dialog"
         disabled={!snapshot.data || !navigator.onLine}
-        onClick={() => setQuick(true)}
+        onClick={() => setQuick('form')}
       >
         <Plus size={22} aria-hidden="true" />
         Quick add
@@ -766,8 +767,9 @@ function WorkspaceApp({
         <button
           className="mobile-add"
           aria-label="Quick add transaction"
+          aria-haspopup="dialog"
           disabled={!snapshot.data || !navigator.onLine}
-          onClick={() => setQuick(true)}
+          onClick={() => setQuick('guided')}
         >
           <Plus size={24} />
         </button>

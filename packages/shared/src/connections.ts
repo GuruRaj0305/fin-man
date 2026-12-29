@@ -81,6 +81,7 @@ export type PersonalReversal = {
 export type PersonalLoan = {
   tracking: 'shared' | 'private';
   funding?: 'payment' | 'opening';
+  installment?: { plan_id: string | null; disbursed: number };
   counterparty_kind?: 'person' | 'business';
   contact?: string;
   id: string;

@@ -7,7 +7,7 @@ import {
   type Dataset,
   type TransactionWithBalances,
 } from '@folio/shared';
-import { displayDate } from '../lib';
+import { displayDate, today } from '../lib';
 import { Money } from './ui';
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
@@ -66,13 +66,16 @@ export function TransactionDetails({
           <strong className={isIncoming(transaction.type) ? 'positive' : ''}>
             {isIncoming(transaction.type)
               ? '+'
-              : transaction.type === 'expense' || transaction.personal_loan_id
+              : transaction.type === 'expense' ||
+                  transaction.type === 'cash_loss' ||
+                  transaction.personal_loan_id ||
+                  transaction.for_loan_id
                 ? '−'
                 : ''}
             <Money value={transaction.amount} currency={account?.currency} />
           </strong>
         </div>
-        {transaction.balance_after === null && (
+        {transaction.date > today() && (
           <p className="hint" role="status">
             This entry has a future date and is excluded from current balances and reports. Correct
             its date to when the transaction actually happened.
@@ -88,17 +91,29 @@ export function TransactionDetails({
             <Detail label="Receiving account">{destination?.name ?? 'Unavailable account'}</Detail>
           ) : (
             <Detail label="Category">
-              {transaction.personal_loan_id
-                ? 'Personal loan principal'
-                : (category?.name ?? 'Uncategorized')}
+              {transaction.type === 'cash_loss'
+                ? 'Lost cash · excluded from spending'
+                : transaction.for_loan_id
+                  ? 'Lender plan'
+                  : transaction.personal_loan_id
+                    ? data.plan_links.some((link) => link.id === transaction.personal_loan_id)
+                      ? 'EMI agreement'
+                      : 'Personal loan principal'
+                    : (category?.name ?? 'Uncategorized')}
             </Detail>
           )}
-          <Detail label={transaction.type === 'transfer' ? 'balance before' : 'Balance before'}>
-            <Money value={transaction.balance_before} currency={account?.currency} />
-          </Detail>
-          <Detail label={transaction.type === 'transfer' ? 'balance after' : 'Balance after'}>
-            <Money value={transaction.balance_after} currency={account?.currency} />
-          </Detail>
+          {account?.flexible_cash ? (
+            <Detail label="Cash tracking">Flexible · no running balance</Detail>
+          ) : (
+            <>
+              <Detail label={transaction.type === 'transfer' ? 'balance before' : 'Balance before'}>
+                <Money value={transaction.balance_before} currency={account?.currency} />
+              </Detail>
+              <Detail label={transaction.type === 'transfer' ? 'balance after' : 'Balance after'}>
+                <Money value={transaction.balance_after} currency={account?.currency} />
+              </Detail>
+            </>
+          )}
           {transaction.to_balance_before !== null && transaction.to_balance_after !== null && (
             <>
               <Detail label="Receiving account balance before">
@@ -147,6 +162,17 @@ export function TransactionDetails({
               </Link>
             </Detail>
           )}
+          {transaction.for_loan_id && !payment && (
+            <Detail label="Lender plan">
+              <Link
+                className="text-link"
+                to={'/loans/' + transaction.for_loan_id}
+                onClick={onClose}
+              >
+                View loan and collections
+              </Link>
+            </Detail>
+          )}
           {transaction.personal_loan_id && (
             <Detail label="Personal loan">
               <p>
@@ -178,7 +204,7 @@ export function TransactionDetails({
         <button className="btn secondary" onClick={onClose}>
           Close
         </button>
-        {!payment && !transaction.personal_loan_id && (
+        {!payment && !transaction.personal_loan_id && !transaction.for_loan_id && (
           <button className="btn primary" onClick={onEdit} disabled={!navigator.onLine}>
             <Pencil size={15} />
             Edit transaction

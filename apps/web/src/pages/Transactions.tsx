@@ -9,7 +9,7 @@ import {
   type TransactionWithBalances,
 } from '@folio/shared';
 import { useWorkspace } from '../App';
-import { api, download, displayDate } from '../lib';
+import { api, download, displayDate, today } from '../lib';
 import {
   PageHeading,
   AddButton,
@@ -20,6 +20,7 @@ import {
   DeleteButton,
   SectionTitle,
 } from '../components/ui';
+import { CashLossDialog } from '../components/CashWallet';
 import { TransactionDialog } from '../components/forms';
 import { TransactionDetails } from '../components/TransactionDetails';
 export function Transactions() {
@@ -113,7 +114,7 @@ export function TransactionList({
                 </select>
               ) : selectedAccount?.archived ? (
                 <span className="hint">Restore this account to add transactions.</span>
-              ) : selectedAccount?.card ? null : (
+              ) : selectedAccount?.card || selectedAccount?.flexible_cash ? null : (
                 <AddButton onClick={() => setEdit(true)}>Add transaction</AddButton>
               )
             }
@@ -206,8 +207,19 @@ export function TransactionList({
               <option value="expense">Expense</option>
               <option value="transfer">Transfer</option>
               <option value="refund">Card refund</option>
+              <option value="cash_loss">Lost cash</option>
               {(
-                ['loan_lent', 'loan_borrowed', 'loan_repayment_in', 'loan_repayment_out'] as const
+                [
+                  'loan_lent',
+                  'loan_borrowed',
+                  'loan_repayment_in',
+                  'loan_repayment_out',
+                  'emi_collection',
+                  'emi_return',
+                  'emi_payment',
+                  'emi_proceeds',
+                  'emi_forwarded',
+                ] as const
               ).map((type) => (
                 <option key={type} value={type}>
                   {transactionLabels[type]}
@@ -240,8 +252,12 @@ export function TransactionList({
                     <th>Category</th>
                     <th>Account</th>
                     <th className="align-right">Amount</th>
-                    <th className="align-right">Balance before</th>
-                    <th className="align-right">Balance after</th>
+                    {!selectedAccount?.flexible_cash && (
+                      <>
+                        <th className="align-right">Balance before</th>
+                        <th className="align-right">Balance after</th>
+                      </>
+                    )}
                     <th>
                       <span className="sr-only">Actions</span>
                     </th>
@@ -252,8 +268,10 @@ export function TransactionList({
                     const a = data.accounts.find((a) => a.id === t.account_id),
                       destination = data.accounts.find((a) => a.id === t.to_account_id),
                       category = data.categories.find((c) => c.id === t.category_id),
+                      title = t.note || (t.type === 'cash_loss' ? 'Lost cash' : t.type),
                       linked =
                         !!t.personal_loan_id ||
+                        !!t.for_loan_id ||
                         data.loan_payments.some((p) => p.transaction_id === t.id),
                       incoming =
                         !!scopedAccountId &&
@@ -270,16 +288,18 @@ export function TransactionList({
                         <td>
                           <button
                             className="transaction-title"
-                            aria-label={`View transaction: ${t.note || t.type}`}
+                            aria-label={`View transaction: ${title}`}
                             onClick={() => setDetails(t)}
                           >
                             <strong>
                               {t.note ||
-                                (selectedAccount?.card
-                                  ? t.type === 'expense'
-                                    ? 'Purchase'
-                                    : transactionLabels[t.type]
-                                  : t.type)}
+                                (t.type === 'cash_loss'
+                                  ? 'Lost cash'
+                                  : selectedAccount?.card
+                                    ? t.type === 'expense'
+                                      ? 'Purchase'
+                                      : transactionLabels[t.type]
+                                    : t.type)}
                             </strong>
                           </button>
                           <div className="tag-list">
@@ -294,10 +314,12 @@ export function TransactionList({
                                   ? t.loan_mode === 'private'
                                     ? 'Private loan record'
                                     : 'Shared personal loan'
-                                  : 'Loan payment'}
+                                  : t.for_loan_id
+                                    ? 'Lender plan'
+                                    : 'Loan payment'}
                               </span>
                             )}
-                            {t.balance_after === null && (
+                            {t.date > today() && (
                               <span
                                 className="tag"
                                 title="Excluded from current balances and reports. Correct the date if this transaction has already happened."
@@ -329,43 +351,48 @@ export function TransactionList({
                         <td className={`align-right amount-cell ${positive ? 'positive' : ''}`}>
                           {positive
                             ? '+'
-                            : t.type === 'expense' || t.personal_loan_id || scopedAccountId
+                            : t.type === 'expense' ||
+                                t.type === 'cash_loss' ||
+                                t.personal_loan_id ||
+                                t.for_loan_id ||
+                                scopedAccountId
                               ? '−'
                               : ''}
                           <Money value={t.amount} currency={a?.currency} />
                         </td>
-                        {[
-                          {
-                            key: 'before',
-                            amount: before,
-                            destination: scopedAccountId ? null : t.to_balance_before,
-                          },
-                          {
-                            key: 'after',
-                            amount: after,
-                            destination: scopedAccountId ? null : t.to_balance_after,
-                          },
-                        ].map((balance) => (
-                          <td
-                            className="align-right balance-cell"
-                            data-balance={balance.key}
-                            key={balance.key}
-                          >
-                            <span className="sr-only">{selectedAccount?.name ?? a?.name}: </span>
-                            <Money value={balance.amount} currency={a?.currency} />
-                            {balance.destination !== null && (
-                              <small className="block muted">
-                                <span className="sr-only">{destination?.name}: </span>
-                                <Money value={balance.destination} currency={a?.currency} />
-                              </small>
-                            )}
-                          </td>
-                        ))}
+                        {!selectedAccount?.flexible_cash &&
+                          [
+                            {
+                              key: 'before',
+                              amount: before,
+                              destination: scopedAccountId ? null : t.to_balance_before,
+                            },
+                            {
+                              key: 'after',
+                              amount: after,
+                              destination: scopedAccountId ? null : t.to_balance_after,
+                            },
+                          ].map((balance) => (
+                            <td
+                              className="align-right balance-cell"
+                              data-balance={balance.key}
+                              key={balance.key}
+                            >
+                              <span className="sr-only">{selectedAccount?.name ?? a?.name}: </span>
+                              <Money value={balance.amount} currency={a?.currency} />
+                              {balance.destination !== null && (
+                                <small className="block muted">
+                                  <span className="sr-only">{destination?.name}: </span>
+                                  <Money value={balance.destination} currency={a?.currency} />
+                                </small>
+                              )}
+                            </td>
+                          ))}
                         <td>
                           <div className="row-actions">
                             <button
                               className="icon-btn"
-                              aria-label={`View details for ${t.note || t.type}`}
+                              aria-label={`View details for ${title}`}
                               title="View details"
                               onClick={() => setDetails(t)}
                             >
@@ -374,15 +401,18 @@ export function TransactionList({
                             {!linked && (
                               <button
                                 className="icon-btn"
-                                aria-label={`Edit ${t.note || t.type}`}
+                                aria-label={`Edit ${title}`}
                                 onClick={() => setEdit(t)}
                                 disabled={!navigator.onLine}
                               >
                                 <Pencil size={15} />
                               </button>
                             )}
-                            {!t.personal_loan_id && (
-                              <DeleteButton path={`/transactions/${t.id}`} iconOnly />
+                            {!t.personal_loan_id && !t.for_loan_id && (
+                              <DeleteButton
+                                path={`/${t.type === 'cash_loss' ? 'cash-losses' : 'transactions'}/${t.id}`}
+                                iconOnly
+                              />
                             )}
                           </div>
                         </td>
@@ -434,14 +464,22 @@ export function TransactionList({
           }}
         />
       )}
-      {edit && (
-        <TransactionDialog
-          data={data}
-          userId={user.id}
-          existing={edit === true ? undefined : edit}
-          defaultAccountId={scopedAccountId}
+      {edit && edit !== true && edit.type === 'cash_loss' ? (
+        <CashLossDialog
+          wallet={data.accounts.find((a) => a.id === edit.account_id)!}
+          existing={edit}
           onClose={() => setEdit(null)}
         />
+      ) : (
+        edit && (
+          <TransactionDialog
+            data={data}
+            userId={user.id}
+            existing={edit === true ? undefined : edit}
+            defaultAccountId={scopedAccountId}
+            onClose={() => setEdit(null)}
+          />
+        )
       )}
     </>
   );

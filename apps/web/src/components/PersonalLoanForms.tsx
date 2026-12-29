@@ -336,47 +336,79 @@ export function ConfirmPersonalPayment({
     incoming = payment ? loan.lender.id === user.id : loan.borrower.id === user.id,
     account = useOwnAccount(loan.currency),
     date = payment?.date ?? loan.date;
+  const [recordReceipt, setRecordReceipt] = useState(false);
+  const plan = !payment && loan.installment;
+  const opening = !!plan && !recordReceipt;
   return (
     <Dialog
       title={payment ? 'Confirm repayment' : 'Accept loan request'}
       submit={payment ? 'Confirm repayment' : 'Accept loan'}
       onClose={onClose}
-      submitDisabled={!account.valid || date > today()}
+      submitDisabled={(!opening && !account.valid) || date > today()}
       onSubmit={(f) =>
         save.mutateAsync({
           path: payment
             ? `/personal-loans/${loan.id}/repayments/${payment.id}/accept`
             : `/personal-loans/${loan.id}/accept`,
-          body: { account_id: str(f, 'account_id') },
+          body: opening ? {} : { account_id: str(f, 'account_id') },
         })
       }
     >
-      <p>
-        {incoming ? 'Confirm you received' : 'Confirm you paid'}{' '}
-        <strong>
-          <Money value={payment?.amount ?? loan.amount} currency={loan.currency} />
-        </strong>{' '}
-        on {displayDate(date)}.
-      </p>
-      <OwnAccount choice={account} label={incoming ? 'Received into' : 'Paid from'} />
+      {plan ? (
+        <>
+          <p>
+            You agree to repay{' '}
+            <strong>
+              <Money value={loan.amount} />
+            </strong>{' '}
+            including interest and fees. Your friend handles lender payments.
+          </p>
+          {plan.disbursed > 0 && (
+            <label className="loan-check">
+              <input
+                type="checkbox"
+                checked={recordReceipt}
+                onChange={(e) => setRecordReceipt(e.target.checked)}
+              />
+              Record <Money value={plan.disbursed} /> received on {displayDate(date)}
+            </label>
+          )}
+          <p className="hint">
+            Leave cash unchanged if you already recorded the money or received a purchase directly.
+          </p>
+        </>
+      ) : (
+        <p>
+          {incoming ? 'Confirm you received' : 'Confirm you paid'}{' '}
+          <strong>
+            <Money value={payment?.amount ?? loan.amount} currency={loan.currency} />
+          </strong>{' '}
+          on {displayDate(date)}.
+        </p>
+      )}
+      {!opening && <OwnAccount choice={account} label={incoming ? 'Received into' : 'Paid from'} />}
       {date > today() && (
         <p className="form-error" role="alert">
           This payment date is in the future in your time zone. Confirm it on or after that date.
         </p>
       )}
-      <p className="hint">
-        Your selected account and the other person’s selected account will update together. Your
-        bank details and balance stay private. Confirm only if this payment has happened and has not
-        already been recorded elsewhere.
-      </p>
+      {!plan && (
+        <p className="hint">
+          Your selected account and the other person’s selected account will update together. Your
+          bank details and balance stay private. Confirm only if this payment has happened and has
+          not already been recorded elsewhere.
+        </p>
+      )}
     </Dialog>
   );
 }
 export function PersonalRepaymentDialog({
   loan,
+  suggested,
   onClose,
 }: {
   loan: PersonalLoan;
+  suggested?: number;
   onClose: () => void;
 }) {
   const { user } = useWorkspace(),
@@ -422,7 +454,7 @@ export function PersonalRepaymentDialog({
         </strong>
         . Partial repayments are welcome.
       </p>
-      <AmountField onChange={(e) => setValue(e.target.value)} />
+      <AmountField value={suggested || undefined} onChange={(e) => setValue(e.target.value)} />
       {loan.tracking === 'private' && (
         <p className="hint">Enter only principal repaid. Record interest and fees separately.</p>
       )}

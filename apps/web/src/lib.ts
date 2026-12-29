@@ -4,6 +4,7 @@ import {
   type Dataset,
   type Account,
   type Payment,
+  type LoanCollection,
   type Entry,
   type Valuation,
   type Holding,
@@ -88,6 +89,17 @@ export function useSave() {
 export type LoanView = {
   loan: Account;
   payments: Payment[];
+  collections: LoanCollection[];
+  agreement: Dataset['plan_links'][number] | null;
+  coverage: {
+    received: number;
+    paid: number;
+    balance: number;
+    covered: number;
+    in_hand: number;
+    next_amount: number | null;
+    to_collect: number;
+  } | null;
   schedule: ScheduleRow[];
   outstanding: number;
   interest_paid: number;
@@ -132,11 +144,13 @@ export type Overview = {
   card_outstanding: number;
   personal_lent: number;
   personal_borrowed: number;
+  lender_receivable: number;
+  lender_advance_credit: number;
   investment_profit: number;
   investment_return: number | null;
   total_invested: number;
   investment_value: number;
-  accounts: (Account & { balance: number })[];
+  accounts: (Account & { balance: number | null })[];
   loans: LoanView[];
   holdings: HoldingView[];
   categories: (Category & { total: number })[];

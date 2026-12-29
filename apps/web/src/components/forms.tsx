@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   cardPaymentSource,
+  CASH_SHORTCUT,
+  accountInput,
   normalizeTags,
   EXPENSE_DATE_ERROR,
   dateSchema,
@@ -21,6 +23,7 @@ import { useWorkspace } from '../App';
 import { SearchableSelect } from './SearchableSelect';
 import { LoanFields, readLoanFields } from './LoanFields';
 import { TagInput } from './TagInput';
+import { QuickAdd } from './QuickAdd';
 
 function cleanAccount(a: Account) {
   const { id, created_at, balance, ...input } = a;
@@ -43,10 +46,14 @@ export function AccountDialog({
   card?: boolean;
 }) {
   const { data } = useWorkspace();
+  const [flexible, setFlexible] = useState(
+    existing?.type === 'cash' ? existing.flexible_cash : true,
+  );
   const [limitId, setLimitId] = useState(existing?.card?.limit_id ?? '');
   const shared = data.card_limits.find((l) => l.id === limitId);
   const save = useSave(),
     navigate = useNavigate(),
+    destination = useRef<string>(),
     currency = useCurrency(),
     [type, setType] = useState(existing?.type ?? (loan ? 'loan' : card ? 'credit_card' : 'bank'));
   return (
@@ -66,18 +73,25 @@ export function AccountDialog({
               ? 'Edit account'
               : 'A new account'
       }
-      onClose={onClose}
+      onClose={() =>
+        destination.current ? navigate(destination.current, { replace: true }) : onClose()
+      }
       onSubmit={async (f) => {
         const input = {
           name: str(f, 'name'),
           type,
           currency,
+          flexible_cash: type === 'cash' && flexible,
           opening_balance:
-            type === 'loan'
-              ? 0
-              : type === 'credit_card'
-                ? -amount(f, 'opening_debt')
-                : amount(f, 'opening_balance'),
+            type === 'cash' && flexible
+              ? existing?.type === 'cash'
+                ? existing.opening_balance
+                : 0
+              : type === 'loan'
+                ? 0
+                : type === 'credit_card'
+                  ? -amount(f, 'opening_debt')
+                  : amount(f, 'opening_balance'),
           card:
             type === 'credit_card'
               ? {
@@ -99,7 +113,8 @@ export function AccountDialog({
           method: existing ? 'PUT' : 'POST',
           body: input,
         })) as Account;
-        if (!existing && !card && saved.card) navigate('/cards/' + saved.id);
+        if (!existing && !card && saved.card) destination.current = '/cards/' + saved.id;
+        if (!existing && saved.on_behalf_of) destination.current = '/loans/' + saved.id;
       }}
     >
       <Field label={type === 'credit_card' ? 'Card nickname' : 'Account name'}>
@@ -133,6 +148,48 @@ export function AccountDialog({
             <option value="loan">Loan</option>
           </select>
         </Field>
+      )}
+      {type === 'cash' && (
+        <fieldset className="cash-mode">
+          <legend>Cash tracking</legend>
+          <label>
+            <input
+              type="radio"
+              name="cash_mode"
+              value="flexible"
+              checked={flexible}
+              onChange={() => setFlexible(true)}
+            />
+            <span>
+              Flexible
+              <small>
+                Log purchases and lost cash whenever you want. No balance to maintain. Excluded from
+                net worth.
+              </small>
+            </span>
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="cash_mode"
+              value="tracked"
+              checked={!flexible}
+              onChange={() => setFlexible(false)}
+            />
+            <span>
+              Track balance
+              <small>
+                Use an opening amount and all wallet activity to calculate cash on hand.
+              </small>
+            </span>
+          </label>
+          {existing?.type === 'cash' && existing.flexible_cash !== flexible && (
+            <p className="hint">
+              Changing this setting recalculates net worth for the entire wallet history. Your
+              transactions stay saved.
+            </p>
+          )}
+        </fieldset>
       )}
       {type === 'credit_card' ? (
         <>
@@ -232,7 +289,7 @@ export function AccountDialog({
             use their last day. Changing dates recalculates statement history.
           </p>
         </>
-      ) : type !== 'loan' ? (
+      ) : type === 'cash' && flexible ? null : type !== 'loan' ? (
         <AmountField
           label="Opening balance"
           name="opening_balance"
@@ -259,21 +316,34 @@ export function TransactionDialog({
   existing,
   defaultAccountId,
   defaultType = 'expense',
+  guided = false,
 }: {
   data: Dataset;
   userId: number;
   onClose: () => void;
   existing?: Transaction;
   defaultAccountId?: string;
-  defaultType?: 'expense' | 'refund';
+  defaultType?: 'expense' | 'income' | 'refund';
+  guided?: boolean;
 }) {
   const save = useSave(),
     qc = useQueryClient(),
     [type, setType] = useState<Transaction['type']>(existing?.type ?? defaultType),
     [refreshing, setRefreshing] = useState(false),
     [refreshError, setRefreshError] = useState('');
-  const active = data.accounts.filter((a) => !a.archived && a.type !== 'loan'),
-    categoryType = type === 'refund' ? 'expense' : type,
+  const active = data.accounts.filter((a) => !a.archived && a.type !== 'loan');
+  if (!active.some((a) => a.type === 'cash'))
+    active.push({
+      ...accountInput.parse({
+        type: 'cash',
+        name: 'Cash',
+        currency: data.currency,
+        flexible_cash: true,
+      }),
+      id: CASH_SHORTCUT,
+      created_at: '',
+    });
+  const categoryType = type === 'refund' ? 'expense' : type,
     accounts = active.filter((a) => type === 'expense' || (type === 'refund' ? !!a.card : !a.card)),
     categories = data.categories.filter((c) => !c.archived && c.type === categoryType);
   const [accountId, setAccountId] = useState(
@@ -281,9 +351,14 @@ export function TransactionDialog({
     ),
     [toAccountId, setToAccountId] = useState(existing?.to_account_id ?? ''),
     [categoryId, setCategoryId] = useState(existing?.category_id ?? categories[0]?.id ?? ''),
+    [formDraft, setFormDraft] = useState<Partial<
+      Pick<Transaction, 'amount' | 'tags' | 'note'>
+    > | null>(guided ? null : (existing ?? {})),
     [amountValid, setAmountValid] = useState(!!existing),
     [date, setDate] = useState(existing?.date ?? today());
   const source = accounts.find((a) => a.id === accountId);
+  const canLoseCash = !existing && source?.type === 'cash' && type === 'expense';
+  const loss = canLoseCash && categoryId === '@loss';
   const destinations = active.filter((a) => !a.card || !source || cardPaymentSource(source));
   const card =
     type === 'transfer' ? destinations.find((a) => a.id === toAccountId)?.card : source?.card;
@@ -298,18 +373,18 @@ export function TransactionDialog({
         : undefined;
   const option = (a: Account) => ({
     value: a.id,
+    accountType: a.type,
     label: a.card
       ? a.name + ' · Card' + (a.card.last_four ? ' ••' + a.card.last_four : '')
       : a.name,
   });
-  const complete =
-    amountValid &&
+  const choicesValid =
     dateSchema.safeParse(date).success &&
     !dateError &&
     accounts.some((a) => a.id === accountId) &&
     (type === 'transfer'
       ? toAccountId !== accountId && destinations.some((a) => a.id === toAccountId)
-      : categories.some((c) => c.id === categoryId));
+      : loss || categories.some((c) => c.id === categoryId));
   const createAccount = () => {
     window.open('/accounts?new=1', '_blank', 'noopener,noreferrer');
   };
@@ -325,6 +400,197 @@ export function TransactionDialog({
       setRefreshing(false);
     }
   }
+  const submit = (f: FormData) =>
+    loss
+      ? save.mutateAsync({
+          path: '/cash-losses',
+          body: { date, account_id: accountId, amount: amount(f), note: str(f, 'note') },
+        })
+      : save.mutateAsync({
+          path: existing ? `/transactions/${existing.id}` : '/transactions',
+          method: existing ? 'PUT' : 'POST',
+          body: {
+            type,
+            amount: amount(f),
+            date,
+            account_id: accountId,
+            to_account_id: type === 'transfer' ? toAccountId : null,
+            category_id: type === 'transfer' ? null : categoryId,
+            note: str(f, 'note'),
+            tags: normalizeTags(str(f, 'tags').split(',')),
+          },
+        });
+  const account = {
+    label: 'Account',
+    name: 'account_id',
+    addLabel: 'Create account',
+    onAdd: createAccount,
+    refreshLabel: 'Refresh accounts',
+    onRefresh: refreshChoices,
+    refreshing,
+    options: accounts.map(option),
+    value: accountId,
+    onChange: (id: string) => {
+      setAccountId(id);
+      if (categoryId === '@loss' && !accounts.some((a) => a.id === id && a.type === 'cash'))
+        setCategoryId('');
+    },
+    error: !accounts.length ? 'Add an account first to record a transaction.' : undefined,
+  };
+  const detail =
+    type === 'transfer'
+      ? {
+          ...account,
+          label: 'To account',
+          name: 'to_account_id',
+          addLabel: 'Create destination account',
+          refreshLabel: 'Refresh destination accounts',
+          options: destinations.map(option),
+          value: toAccountId,
+          onChange: setToAccountId,
+          error: undefined,
+        }
+      : {
+          label: 'Category',
+          name: 'category_id',
+          addLabel: 'Create category',
+          onAdd: () =>
+            window.open(`/settings?new-category=${categoryType}`, '_blank', 'noopener,noreferrer'),
+          refreshLabel: 'Refresh categories',
+          onRefresh: refreshChoices,
+          refreshing,
+          options: [
+            ...(canLoseCash ? [{ value: '@loss', label: 'Lost cash' }] : []),
+            ...categories.map((c) => ({ value: c.id, label: c.name })),
+          ],
+          value: categoryId,
+          onChange: setCategoryId,
+        };
+  const typePicker = (
+    <div className="segmented transaction-types">
+      {(['expense', 'income', 'transfer', 'refund'] as const)
+        .filter((t) => t !== 'refund' || type === 'refund' || active.some((a) => a.card))
+        .map((t) => (
+          <button
+            key={t}
+            type="button"
+            aria-pressed={type === t}
+            className={type === t ? 'active' : ''}
+            onClick={() => {
+              if (t === type) return;
+              setType(t);
+              const previous = active.find((a) => a.id === accountId);
+              if (t === 'refund' && !previous?.card)
+                setAccountId(active.find((a) => a.card)?.id ?? '');
+              if (previous?.card && (t === 'income' || t === 'transfer')) {
+                setAccountId(active.find(cardPaymentSource)?.id ?? '');
+                if (t === 'transfer') setToAccountId(previous.id);
+              }
+              setCategoryId(
+                existing?.type === t
+                  ? (existing.category_id ?? '')
+                  : (data.categories.find(
+                      (c) => !c.archived && c.type === (t === 'refund' ? 'expense' : t),
+                    )?.id ?? ''),
+              );
+            }}
+          >
+            {t}
+          </button>
+        ))}
+    </div>
+  );
+  const hint = (
+    <>
+      {loss ? (
+        <p className="hint">Lost cash is recorded separately from spending and budgets.</p>
+      ) : (
+        (source?.flexible_cash ||
+          (type === 'transfer' &&
+            destinations.some((a) => a.id === toAccountId && a.flexible_cash))) && (
+          <p className="hint">
+            Flexible cash · No wallet balance to maintain.{' '}
+            {type === 'transfer'
+              ? 'Only tracked balances change.'
+              : 'This entry counts in your reports.'}
+          </p>
+        )
+      )}
+      {type === 'refund' && (
+        <p className="hint">
+          A merchant refund credits the card and reduces spending in the selected expense category
+          on the refund date.
+        </p>
+      )}
+      {type === 'transfer' && card && (
+        <p className="hint">
+          This records a card payment. It reduces cash and card debt without adding an expense.
+        </p>
+      )}
+    </>
+  );
+  const dateField = (
+    <Field label="Date" error={dateError}>
+      <input
+        name="date"
+        type="date"
+        required
+        min={card?.opening_date}
+        max={maxDate}
+        value={date}
+        onChange={(event) => setDate(event.currentTarget.value)}
+      />
+    </Field>
+  );
+  const tags = !loss && <TagInput userId={userId} initialTags={formDraft?.tags} />;
+  const note = (
+    <Field label="Note">
+      <textarea
+        name="note"
+        rows={3}
+        maxLength={1000}
+        defaultValue={formDraft?.note}
+        placeholder="What was it for? Add any transaction details."
+      />
+    </Field>
+  );
+  const refreshMessage = refreshError && (
+    <p className="form-error" role="alert">
+      {refreshError}
+    </p>
+  );
+  if (!formDraft) {
+    return (
+      <QuickAdd
+        transactions={data.transactions}
+        loss={loss}
+        defaultAccountId={defaultAccountId}
+        type={type}
+        typePicker={typePicker}
+        account={account}
+        detail={detail}
+        refreshMessage={refreshMessage}
+        date={date}
+        setDate={setDate}
+        dateField={dateField}
+        hint={hint}
+        choicesValid={choicesValid}
+        onClose={onClose}
+        onSubmit={submit}
+        onFullForm={(value, f) => {
+          setAmountValid(!!value);
+          setFormDraft({
+            amount: value,
+            note: str(f, 'note'),
+            tags: normalizeTags(str(f, 'tags').split(',')),
+          });
+        }}
+      >
+        {note}
+        {tags}
+      </QuickAdd>
+    );
+  }
   return (
     <Dialog
       title={
@@ -337,143 +603,25 @@ export function TransactionDialog({
               : 'A little entry, a clearer picture'
       }
       onClose={onClose}
-      submit={existing ? 'Save changes' : 'Add transaction'}
+      submit={loss ? 'Record loss' : existing ? 'Save changes' : 'Add transaction'}
       showCancel={false}
-      submitDisabled={!complete}
-      onSubmit={async (f) => {
-        await save.mutateAsync({
-          path: existing ? `/transactions/${existing.id}` : '/transactions',
-          method: existing ? 'PUT' : 'POST',
-          body: {
-            type,
-            amount: amount(f),
-            date: str(f, 'date'),
-            account_id: str(f, 'account_id'),
-            to_account_id: type === 'transfer' ? str(f, 'to_account_id') : null,
-            category_id: type === 'transfer' ? null : str(f, 'category_id'),
-            note: str(f, 'note'),
-            tags: normalizeTags(str(f, 'tags').split(',')),
-          },
-        });
-      }}
+      submitDisabled={!choicesValid || !amountValid}
+      onSubmit={submit}
     >
-      <div className="segmented transaction-types">
-        {(['expense', 'income', 'transfer', 'refund'] as const)
-          .filter((t) => t !== 'refund' || type === 'refund' || active.some((a) => a.card))
-          .map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={type === t ? 'active' : ''}
-              onClick={() => {
-                if (t === type) return;
-                setType(t);
-                const previous = active.find((a) => a.id === accountId);
-                if (t === 'refund' && !previous?.card)
-                  setAccountId(active.find((a) => a.card)?.id ?? '');
-                if (previous?.card && (t === 'income' || t === 'transfer')) {
-                  setAccountId(active.find(cardPaymentSource)?.id ?? '');
-                  if (t === 'transfer') setToAccountId(previous.id);
-                }
-                setCategoryId(
-                  existing?.type === t
-                    ? (existing.category_id ?? '')
-                    : (data.categories.find(
-                        (c) => !c.archived && c.type === (t === 'refund' ? 'expense' : t),
-                      )?.id ?? ''),
-                );
-              }}
-            >
-              {t}
-            </button>
-          ))}
-      </div>
-      {type === 'refund' && (
-        <p className="hint">
-          A merchant refund credits the card and reduces spending in the selected expense category
-          on the refund date.
-        </p>
-      )}
-      {type === 'transfer' && card && (
-        <p className="hint">
-          This records a card payment. It reduces cash and card debt without adding an expense.
-        </p>
-      )}
+      {typePicker}
+      {hint}
       <AmountField
-        value={existing?.amount}
+        value={formDraft.amount}
         onChange={(event) => setAmountValid(event.currentTarget.validity.valid)}
       />
       <div className="form-grid">
-        <SearchableSelect
-          label="Account"
-          name="account_id"
-          addLabel="Create account"
-          onAdd={createAccount}
-          refreshLabel="Refresh accounts"
-          onRefresh={() => void refreshChoices()}
-          refreshing={refreshing}
-          options={accounts.map(option)}
-          value={accountId}
-          onChange={setAccountId}
-          error={!accounts.length ? 'Add an account first to record a transaction.' : undefined}
-        />
-        {type === 'transfer' ? (
-          <SearchableSelect
-            label="To account"
-            name="to_account_id"
-            addLabel="Create destination account"
-            onAdd={createAccount}
-            refreshLabel="Refresh destination accounts"
-            onRefresh={() => void refreshChoices()}
-            refreshing={refreshing}
-            options={destinations.map(option)}
-            value={toAccountId}
-            onChange={setToAccountId}
-          />
-        ) : (
-          <SearchableSelect
-            key={type}
-            label="Category"
-            name="category_id"
-            addLabel="Create category"
-            onAdd={() =>
-              window.open(`/settings?new-category=${categoryType}`, '_blank', 'noopener,noreferrer')
-            }
-            refreshLabel="Refresh categories"
-            onRefresh={() => void refreshChoices()}
-            refreshing={refreshing}
-            options={categories.map((c) => ({ value: c.id, label: c.name }))}
-            value={categoryId}
-            onChange={setCategoryId}
-          />
-        )}
-        <Field label="Date" error={dateError}>
-          <input
-            name="date"
-            type="date"
-            required
-            min={card?.opening_date}
-            max={maxDate}
-            value={date}
-            onChange={(event) => setDate(event.currentTarget.value)}
-          />
-        </Field>
-        <TagInput userId={userId} initialTags={existing?.tags} />
+        <SearchableSelect {...account} />
+        <SearchableSelect key={type} {...detail} />
+        {dateField}
+        {tags}
       </div>
-      <Field label="Note">
-        <textarea
-          name="note"
-          rows={3}
-          maxLength={1000}
-          defaultValue={existing?.note}
-          placeholder="What was it for? Add any transaction details."
-        />
-      </Field>
-      {refreshError && (
-        <p className="form-error" role="alert">
-          {refreshError}
-        </p>
-      )}
+      {note}
+      {refreshMessage}
     </Dialog>
   );
 }

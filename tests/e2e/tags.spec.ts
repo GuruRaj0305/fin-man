@@ -114,6 +114,9 @@ test('tag autocomplete searches the backend with debounce, cancellation and a sc
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Quick add transaction', exact: true }).click();
+  await dialog.getByRole('button', { name: '₹50', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Food', exact: true }).click();
+  await dialog.getByText('Note and tags', { exact: true }).click();
   await tags.fill('bangaluru');
   await expect(list.getByText('Bangalore', { exact: true })).toBeVisible();
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
