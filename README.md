@@ -54,6 +54,12 @@ Choose **Create an account** on the sign-in screen to register with your name, e
 
 The administrator sees **Admin monitor** in the sidebar (or the mobile **More** menu). It lists registered users with name, login email, role, joined date, last sign-in, and unexpired session counts. Search, pagination, refresh, and 30-second updates are available. A session count is not a live online indicator. This first version provides a read-only user list; administrator access does not grant access to another user's financial records. Role changes, account deletion, and user suspension are not exposed.
 
+## Guided entry on mobile
+
+On screens up to 760 px wide, new accounts, cards, loans, payments, investments, budgets, goals and cash losses open in a sheet like Quick Add. Tap a suggested amount or a choice to advance, or use the keypad and **Continue**. For example, when you choose **Flexible** for a cash wallet, Folio skips the opening balance. When only one account qualifies for a payment, check its name on the review screen.
+
+Use **Back** to revisit earlier steps or tap a pencil on the review screen to change a value. Nothing is recorded until you confirm. **Full form** carries your draft into the standard layout. For transactions, this switch is on the amount screen. Closing the sheet discards the draft. Desktop forms and existing record edits keep their standard layout.
+
 ## Flexible cash
 
 On an existing local installation, run `npm run db:migrate:local` to apply `0012_flexible_cash.sql`. Existing cash wallets keep balance tracking. New cash wallets created in the app default to **Flexible**.

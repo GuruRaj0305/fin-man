@@ -1,9 +1,10 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, PickStep } from './EntryFlow';
 import { useState } from 'react';
 import { EXPENSE_DATE_ERROR, loanTrackingStart, monthlyInterest, toMinor } from '@folio/shared';
 import { useWorkspace } from '../App';
 import { today, useSave, type LoanView } from '../lib';
 import { AccountPicker } from './AccountPicker';
-import { AmountField, Dialog, Field, Money, amount, str } from './ui';
+import { Money, amount, str } from './ui';
 
 function readMoney(input: string) {
   try {
@@ -56,7 +57,13 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
     principal !== null &&
     (principal < 0 || principal > outstanding || interest! < 0 || (!manual && principal === 0));
   return (
-    <Dialog
+    <EntryDialog
+      steps={[
+        'amount',
+        accounts.length !== 1 && 'account',
+        kind === 'emi' && 'split',
+        needsAmount && 'portion',
+      ]}
       title={'Record payment · ' + loan.name}
       onClose={onClose}
       submit="Record payment"
@@ -90,42 +97,64 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
         });
       }}
     >
-      <div className="credit-row loan-payment-balance">
-        Outstanding principal{' '}
-        <strong>
-          <Money value={outstanding} />
-        </strong>
-      </div>
-      <Field label="Payment type">
-        <select name="kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="emi">EMI · full or partial</option>
-          <option value="prepayment">Prepayment · principal only</option>
-        </select>
-      </Field>
-      <AmountField value={initial} onChange={(e) => setPaid(readMoney(e.target.value))} />
+      <Step id="amount" auto>
+        <div className="credit-row loan-payment-balance">
+          Outstanding principal{' '}
+          <strong>
+            <Money value={outstanding} />
+          </strong>
+        </div>
+      </Step>
+      <PickStep
+        id="amount"
+        segmented
+        label="Payment type"
+        name="kind"
+        value={kind}
+        onValue={setKind}
+        options={[
+          { value: 'emi', label: 'EMI · full or partial' },
+          { value: 'prepayment', label: 'Prepayment · principal only' },
+        ]}
+      />
+      <MoneyStep
+        value={initial}
+        onValue={(v) => setPaid(readMoney(v))}
+        recent={detail.payments.map((p) => p.amount)}
+        suggestions={[initial ?? 0, outstanding, 50000, 100000, 200000, 500000]}
+      />
       {kind === 'emi' && (
         <>
-          <Field label="Payment split">
-            <select
-              value={split}
-              onChange={(e) => {
-                setSplit(e.target.value);
+          <PickStep
+            id="split"
+            label="Payment split"
+            value={split}
+            onValue={(v) => {
+              if (v !== split) {
+                setSplit(v);
                 setPortion(null);
-              }}
-            >
-              {automatic !== null && (
-                <option value="auto">
-                  {loan.rate_estimated ? 'Use estimated rate' : 'Calculate from annual rate'}
-                </option>
-              )}
-              <option value="remaining">I know the balance after payment</option>
-              <option value="principal">I know the principal paid</option>
-              <option value="interest">I know the interest paid</option>
-              <option value="zero">Entire amount goes to principal</option>
-            </select>
-          </Field>
+              }
+            }}
+            options={[
+              ...(automatic !== null
+                ? [
+                    {
+                      value: 'auto',
+                      label: loan.rate_estimated
+                        ? 'Use estimated rate'
+                        : 'Calculate from annual rate',
+                    },
+                  ]
+                : []),
+              { value: 'remaining', label: 'I know the balance after payment' },
+              { value: 'principal', label: 'I know the principal paid' },
+              { value: 'interest', label: 'I know the interest paid' },
+              { value: 'zero', label: 'Entire amount goes to principal' },
+            ]}
+          />
           {needsAmount && (
-            <AmountField
+            <MoneyStep
+              id="portion"
               key={split}
               label={
                 split === 'remaining'
@@ -136,40 +165,42 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
               }
               name="portion"
               min="0"
-              onChange={(e) => setPortion(readMoney(e.target.value))}
+              onValue={(v) => setPortion(readMoney(v))}
             />
           )}
         </>
       )}
-      {invalid ? (
-        <p role="alert" className="form-error">
-          Check the split. Interest cannot exceed the payment, and principal cannot exceed the
-          outstanding balance.
-        </p>
-      ) : (
-        principal !== null && (
-          <div className="loan-opening">
-            <div className="credit-row">
-              <span>Principal paid</span>
-              <strong>
-                <Money value={principal} />
-              </strong>
+      <Step id="review">
+        {invalid ? (
+          <p role="alert" className="form-error">
+            Check the split. Interest cannot exceed the payment, and principal cannot exceed the
+            outstanding balance.
+          </p>
+        ) : (
+          principal !== null && (
+            <div className="loan-opening">
+              <div className="credit-row">
+                <span>Principal paid</span>
+                <strong>
+                  <Money value={principal} />
+                </strong>
+              </div>
+              <div className="credit-row">
+                <span>Interest</span>
+                <strong>
+                  <Money value={interest} />
+                </strong>
+              </div>
+              <div className="credit-row">
+                <span>Remaining principal</span>
+                <strong>
+                  <Money value={outstanding - principal} />
+                </strong>
+              </div>
             </div>
-            <div className="credit-row">
-              <span>Interest</span>
-              <strong>
-                <Money value={interest} />
-              </strong>
-            </div>
-            <div className="credit-row">
-              <span>Remaining principal</span>
-              <strong>
-                <Money value={outstanding - principal} />
-              </strong>
-            </div>
-          </div>
-        )
-      )}
+          )
+        )}
+      </Step>
       <AccountPicker
         label="Paid from"
         accounts={accounts}
@@ -177,40 +208,36 @@ export function LoanPaymentDialog({ detail, onClose }: { detail: LoanView; onClo
         onChange={setAccount}
         error={!accounts.length ? 'Add an active account in the loan currency first.' : undefined}
       />
-      <Field
-        label="Payment date"
-        error={
-          date > today()
-            ? EXPENSE_DATE_ERROR
-            : date && date < earliest
-              ? 'Choose a date on or after ' + earliest
-              : undefined
-        }
-      >
-        <input
-          type="date"
-          name="date"
-          required
+      <Step id="review">
+        <EntryDate
+          label="Payment date"
           min={earliest}
           max={today()}
           value={date}
-          onChange={(e) => setDate(e.target.value)}
+          onValue={setDate}
+          error={
+            date > today()
+              ? EXPENSE_DATE_ERROR
+              : date && date < earliest
+                ? 'Choose a date on or after ' + earliest
+                : undefined
+          }
         />
-      </Field>
-      {kind === 'emi' && split === 'auto' && (
+        {kind === 'emi' && split === 'auto' && (
+          <p className="hint">
+            Each automatic EMI includes one month of interest. For a payment made in parts, use the
+            actual split shown by your lender.
+          </p>
+        )}
         <p className="hint">
-          Each automatic EMI includes one month of interest. For a payment made in parts, use the
-          actual split shown by your lender.
+          {loan.on_behalf_of
+            ? 'This updates the lender balance and the amount you covered for ' +
+              loan.on_behalf_of +
+              '. Collections are recorded separately.'
+            : 'The full payment is recorded as one expense.'}{' '}
+          Only the principal reduces your debt. Enter payments in date order.
         </p>
-      )}
-      <p className="hint">
-        {loan.on_behalf_of
-          ? 'This updates the lender balance and the amount you covered for ' +
-            loan.on_behalf_of +
-            '. Collections are recorded separately.'
-          : 'The full payment is recorded as one expense.'}{' '}
-        Only the principal reduces your debt. Enter payments in date order.
-      </p>
-    </Dialog>
+      </Step>
+    </EntryDialog>
   );
 }

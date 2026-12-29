@@ -24,6 +24,7 @@ test('group two EMI plans, carry forward a financed balance and record a stateme
   await page.goto('/loans');
   await page.getByRole('button', { name: 'Add loan', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Full form' }).click();
   const field = (label: string) => dialog.getByLabel(label, { exact: true });
   const save = async (name = 'Save changes') => {
     await dialog.getByRole('button', { name, exact: true }).click();
@@ -50,6 +51,7 @@ test('group two EMI plans, carry forward a financed balance and record a stateme
   await expect(lender).toContainText('₹16,205.34');
   await expect(lender).toContainText('Rate unknown');
   await lender.getByRole('button', { name: 'Add EMI plan' }).click();
+  await dialog.getByRole('button', { name: 'Full form' }).click();
   await expect(field('Lender')).toHaveValue('Slice');
   await field('Account name').fill('Laptop');
   await field('Principal').fill('12000');
@@ -70,6 +72,7 @@ test('group two EMI plans, carry forward a financed balance and record a stateme
   await expect(page.getByRole('heading', { level: 1, name: 'June withdrawal' })).toBeVisible();
   await expect(page.locator('.loan-breakdown')).toContainText('₹14,856.66');
   await page.getByRole('button', { name: 'Record payment', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Full form' }).click();
   await field('Amount').fill('3000');
   await field('Principal remaining after payment').fill('13500');
   await expect(dialog).toContainText('₹294.66');

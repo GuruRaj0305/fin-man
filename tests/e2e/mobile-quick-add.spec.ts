@@ -253,6 +253,7 @@ test('flexible cash logs purchases and lost cash without creating a balance on m
   await page.screenshot({ path: '.local/qa/flexible-cash-mobile.png', animations: 'disabled' });
   await page.getByRole('button', { name: 'Record lost cash' }).tap();
   await dialog.getByLabel('Amount', { exact: true }).fill('10');
+  await button('Continue').tap();
   await button('Record loss').tap();
   await expect(dialog).toBeHidden();
   await expect(page.locator('.cash-summary')).toContainText('Lost₹30.00');

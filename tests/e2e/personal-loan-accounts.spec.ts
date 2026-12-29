@@ -42,6 +42,8 @@ for (const width of [1440, 390]) {
       const tab = await opened;
       await expect(tab).toHaveURL(/\/accounts\?new=1$/);
       await expect(tab.getByRole('dialog', { name: 'A new account', exact: true })).toBeVisible();
+      if (await tab.evaluate(() => matchMedia('(max-width: 760px)').matches))
+        await tab.getByRole('button', { name: 'Full form' }).click();
       expect(await tab.evaluate(() => window.opener === null)).toBe(true);
       await tab.getByLabel('Account name', { exact: true }).fill(name);
       await tab.getByLabel('Account type', { exact: true }).selectOption(type);
@@ -143,6 +145,7 @@ for (const width of [1440, 390]) {
       ).json();
       expect(accepted.own_account_id).toBe(receivingId);
       await page.getByRole('button', { name: 'Record repayment', exact: true }).click();
+      if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
       await dialog.getByLabel('Amount', { exact: true }).fill('125');
       await dialog.getByLabel('Shared note').fill('Keep this repayment draft');
       const paymentDate = await dialog.getByLabel('Repayment date').inputValue(),

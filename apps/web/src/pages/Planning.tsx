@@ -1,8 +1,9 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, Optional } from '../components/EntryFlow';
 import { useState } from 'react';
 import { Flag, Plus, Sprout, AlertCircle, Pencil } from 'lucide-react';
 import type { Goal, Budget } from '@folio/shared';
 import { useWorkspace, MonthPicker } from '../App';
-import { useSave, today, displayDate, percent } from '../lib';
+import { useSave, displayDate, percent } from '../lib';
 import { GoalDialog, BudgetDialog } from '../components/forms';
 import {
   PageHeading,
@@ -11,9 +12,7 @@ import {
   Empty,
   Progress,
   DeleteButton,
-  Dialog,
   Field,
-  AmountField,
   amount,
   str,
 } from '../components/ui';
@@ -129,7 +128,8 @@ export function Goals() {
         />
       )}
       {contribute && (
-        <Dialog
+        <EntryDialog
+          steps={['amount']}
           title="A little closer to your goal"
           submit="Add contribution"
           onClose={() => setContribute(null)}
@@ -140,14 +140,23 @@ export function Goals() {
             });
           }}
         >
-          <AmountField />
-          <Field label="Date">
-            <input name="date" type="date" required defaultValue={today()} />
-          </Field>
-          <Field label="Note">
-            <input name="note" maxLength={1000} placeholder="A little something for the future" />
-          </Field>
-        </Dialog>
+          <MoneyStep
+            recent={data.contributions.filter((c) => c.goal_id === contribute).map((c) => c.amount)}
+            suggestions={[50000, 100000, 200000, 500000]}
+          />
+          <Step id="review">
+            <EntryDate />
+            <Optional>
+              <Field label="Note">
+                <input
+                  name="note"
+                  maxLength={1000}
+                  placeholder="A little something for the future"
+                />
+              </Field>
+            </Optional>
+          </Step>
+        </EntryDialog>
       )}
     </>
   );

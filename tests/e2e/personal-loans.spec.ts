@@ -109,6 +109,7 @@ for (const width of [1440, 390]) {
       await connectedTab.click();
       await page.getByRole('link', { name: 'Request loan', exact: true }).click();
       const request = page.getByRole('dialog');
+      if (width === 390) await request.getByRole('button', { name: 'Full form' }).click();
       await expect(request.getByRole('heading', { name: 'Request a personal loan' })).toBeVisible();
       await expect(request.locator('.loan-selected-person')).toContainText('Blake');
       await request.screenshot({
@@ -154,6 +155,7 @@ for (const width of [1440, 390]) {
         friend.getByRole('button', { name: 'Record repayment', exact: true }),
       ).toBeEnabled();
       await friend.getByRole('button', { name: 'Record repayment', exact: true }).click();
+      if (width === 390) await confirmation.getByRole('button', { name: 'Full form' }).click();
       await confirmation.getByLabel('Amount', { exact: true }).fill('500');
       await chooseAccount(confirmation, 'Paid from', borrower.account.name);
       await confirmation
@@ -201,6 +203,7 @@ for (const width of [1440, 390]) {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
       await page.getByRole('button', { name: 'Add loan', exact: true }).click();
+      if (width === 390) await request.getByRole('button', { name: 'Full form' }).click();
       await request.getByLabel('Amount', { exact: true }).fill('10');
       const newRequest = page.waitForResponse(
         (r) => r.url().endsWith('/api/v1/personal-loans') && r.request().method() === 'POST',

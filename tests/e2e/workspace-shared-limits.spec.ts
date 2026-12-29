@@ -38,7 +38,9 @@ test('link cards, pay one, add another and restore individual limits', async ({ 
   await expect(total).toContainText('₹2,000.00');
   await page.getByRole('button', { name: 'Create shared limit' }).click();
   await dialog.getByLabel('Limit name').fill('Everyday cards');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
   await dialog.getByLabel('Shared credit limit').fill('1000');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
   await dialog.getByRole('checkbox', { name: /Rewards/ }).check();
   await dialog.getByRole('checkbox', { name: /Travel/ }).check();
   await page.screenshot({ path: '.local/qa/shared-limits-setup.png', animations: 'disabled' });
@@ -60,6 +62,7 @@ test('link cards, pay one, add another and restore individual limits', async ({ 
   const cardBalance = page.locator('.credit-detail .credit-balance');
   await expect(cardBalance.locator('strong')).toHaveText('₹200.00');
   await page.getByRole('button', { name: 'Record payment' }).click();
+  await dialog.getByRole('button', { name: 'Full form' }).click();
   await dialog.getByRole('combobox', { name: 'Paid from' }).fill('Salary');
   await dialog.getByRole('option', { name: 'Salary bank' }).click();
   await dialog.getByLabel('Amount', { exact: true }).fill('100');

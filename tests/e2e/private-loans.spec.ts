@@ -32,6 +32,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByText('No matching member', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Record a private loan', exact: true }).click();
     const dialog = page.getByRole('dialog');
+    if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
     await expect(
       dialog.getByRole('button', { name: 'Private record', exact: false }),
     ).toHaveAttribute('aria-pressed', 'true');
@@ -74,6 +75,7 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     for (const amount of ['300', '200']) {
       await page.getByRole('button', { name: 'Record repayment', exact: true }).click();
+      if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
       await dialog.getByLabel('Amount', { exact: true }).fill(amount);
       await expect(
         dialog.getByRole('button', { name: 'Save repayment', exact: true }),
@@ -103,6 +105,7 @@ for (const width of [1440, 390]) {
     await dialog.getByRole('button', { name: 'Apply correction', exact: true }).click();
     await expect(dialog).not.toBeVisible();
     await page.goto('/personal-loans?new=private');
+    if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
     await dialog
       .getByLabel('Person or business name', { exact: true })
       .fill('A relative without Folio');
@@ -147,9 +150,11 @@ for (const width of [1440, 390]) {
       animations: 'disabled',
     });
     await page.goto('/personal-loans?new=private');
+    if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
     await dialog.getByRole('link', { name: 'use Bank & lender loans', exact: true }).click();
     await expect(page).toHaveURL(/\/loans\?new=1/);
     await expect(dialog.getByRole('heading', { name: 'A new loan', exact: true })).toBeVisible();
+    if (width === 390) await dialog.getByRole('button', { name: 'Full form' }).click();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Bank & lender loans', exact: true }),

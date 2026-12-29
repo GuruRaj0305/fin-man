@@ -171,6 +171,7 @@ test('mobile navigation, dark theme and offline read-only app shell', async ({ p
     .click();
   await expect(page.getByRole('heading', { name: 'Good things start with a goal.' })).toBeVisible();
   await page.getByRole('button', { name: 'Add goal', exact: true }).click();
+  await page.getByRole('button', { name: 'Full form' }).click();
   await page.getByLabel('Goal name').fill('A test holiday');
   await page.getByLabel('Target amount').fill('50000');
   await page.getByLabel('Target date').fill('2027-12-31');
@@ -419,6 +420,8 @@ for (const width of [1440, 390]) {
       expect(await tab.evaluate(() => window.opener === null)).toBe(true);
       await expect(page).toHaveURL(originalUrl);
       await expect(page.getByRole('dialog')).toBeVisible();
+      if (await tab.evaluate(() => matchMedia('(max-width: 760px)').matches))
+        await tab.getByRole('button', { name: 'Full form' }).click();
       return tab;
     }
     async function refresh(label = 'Refresh accounts', keyboard = false) {
@@ -619,6 +622,7 @@ for (const width of [1440, 390]) {
     await page.goto('/transactions');
     await expect(page.getByText(note, { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Add transaction', exact: true }).click();
+    if (width === 390) await page.getByRole('button', { name: 'Full form' }).click();
     await expect(submit).toBeDisabled();
     await page.getByLabel('Note', { exact: true }).fill('Local transaction draft');
     await refresh();

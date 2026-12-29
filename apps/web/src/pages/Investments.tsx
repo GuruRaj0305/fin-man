@@ -1,8 +1,9 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, PickStep } from '../components/EntryFlow';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowUpRight, Sprout, TrendingUp, Plus } from 'lucide-react';
 import { useWorkspace } from '../App';
-import { useSave, today, percent, displayDate } from '../lib';
+import { useSave, percent, displayDate } from '../lib';
 import { HoldingDialog } from '../components/forms';
 import {
   PageHeading,
@@ -10,9 +11,7 @@ import {
   Money,
   Empty,
   SectionTitle,
-  Dialog,
   Field,
-  AmountField,
   amount,
   str,
   DeleteButton,
@@ -278,7 +277,8 @@ export function InvestmentDetail() {
       </div>
       {dialog === 'edit' && <HoldingDialog existing={h.holding} onClose={() => setDialog(null)} />}
       {dialog === 'entry' && (
-        <Dialog
+        <EntryDialog
+          steps={['kind', 'amount']}
           title="A little more for the future"
           submit="Add entry"
           onClose={() => setDialog(null)}
@@ -294,23 +294,30 @@ export function InvestmentDetail() {
             });
           }}
         >
-          <Field label="Entry type">
-            <select name="kind">
-              <option value="buy">Buy / top-up</option>
-              <option value="sell">Sell / withdraw</option>
-            </select>
-          </Field>
-          <AmountField />
-          <Field label="Date">
-            <input type="date" name="date" required defaultValue={today()} />
-          </Field>
-          <Field label="Units (optional)">
-            <input name="units" inputMode="decimal" pattern="\d+(\.\d{1,8})?" />
-          </Field>
-        </Dialog>
+          <PickStep
+            id="kind"
+            name="kind"
+            label="Entry type"
+            options={[
+              { value: 'buy', label: 'Buy / top-up' },
+              { value: 'sell', label: 'Sell / withdraw' },
+            ]}
+          />
+          <MoneyStep
+            recent={h.entries.map((e) => e.amount)}
+            suggestions={[50000, 100000, 500000, 1000000]}
+          />
+          <Step id="review">
+            <EntryDate />
+            <Field label="Units (optional)">
+              <input name="units" inputMode="decimal" pattern="\d+(\.\d{1,8})?" />
+            </Field>
+          </Step>
+        </EntryDialog>
       )}
       {dialog === 'valuation' && (
-        <Dialog
+        <EntryDialog
+          steps={['amount']}
           title="Update current value"
           submit="Save valuation"
           onClose={() => setDialog(null)}
@@ -321,15 +328,20 @@ export function InvestmentDetail() {
             });
           }}
         >
-          <AmountField label="Current value" value={h.current} min="0" />
-          <Field label="Valuation date">
-            <input type="date" name="date" required defaultValue={today()} />
-          </Field>
-          <p className="hint">
-            Enter the total market value of the holding, including all units. Each update stays in
-            your value history.
-          </p>
-        </Dialog>
+          <MoneyStep
+            label="Current value"
+            value={h.current}
+            min="0"
+            suggestions={[h.current, 0, 100000, 500000]}
+          />
+          <Step id="review">
+            <EntryDate label="Valuation date" />
+            <p className="hint">
+              Enter the total market value of the holding, including all units. Each update stays in
+              your value history.
+            </p>
+          </Step>
+        </EntryDialog>
       )}
     </>
   );

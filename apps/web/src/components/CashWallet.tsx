@@ -1,10 +1,11 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, Optional } from './EntryFlow';
 import { useState } from 'react';
 import { ArrowUpRight, ArrowDownLeft, CircleMinus } from 'lucide-react';
 import type { Account, AccountDetail, Transaction } from '@folio/shared';
 import { TransactionDialog } from './forms';
 import { today, useSave } from '../lib';
 import { useWorkspace } from '../App';
-import { AmountField, Dialog, Field, Money, amount, str } from './ui';
+import { Field, Money, amount, str } from './ui';
 
 export function CashLossDialog({
   wallet,
@@ -16,8 +17,10 @@ export function CashLossDialog({
   onClose: () => void;
 }) {
   const save = useSave();
+  const { data } = useWorkspace();
   return (
-    <Dialog
+    <EntryDialog
+      steps={!existing && ['amount']}
       title={existing ? 'Edit lost cash' : 'Record lost cash'}
       onClose={onClose}
       submit={existing ? 'Save changes' : 'Record loss'}
@@ -35,28 +38,32 @@ export function CashLossDialog({
         })
       }
     >
-      <p className="hint">
-        {wallet.name} ·{' '}
-        {wallet.flexible_cash
-          ? 'Your wallet has no running balance.'
-          : 'This reduces your wallet balance.'}{' '}
-        Losses stay separate from spending and budgets.
-      </p>
-      <AmountField value={existing?.amount} />
-      <Field label="Date">
-        <input
-          name="date"
-          type="date"
-          required
-          max={today()}
-          defaultValue={existing?.date ?? today()}
-        />
-      </Field>
-      <Field label="Note (optional)">
-        <textarea rows={2} maxLength={1000} name="note" defaultValue={existing?.note} />
-      </Field>
-      {wallet.archived && <p className="hint">Restore this wallet to edit the entry.</p>}
-    </Dialog>
+      <Step id="review">
+        <p className="hint">
+          {wallet.name} ·{' '}
+          {wallet.flexible_cash
+            ? 'Your wallet has no running balance.'
+            : 'This reduces your wallet balance.'}{' '}
+          Losses stay separate from spending and budgets.
+        </p>
+      </Step>
+      <MoneyStep
+        value={existing?.amount}
+        recent={data.cash_losses
+          .filter((t) => t.account_id === wallet.id)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((t) => t.amount)}
+      />
+      <Step id="review">
+        <EntryDate max={today()} initial={existing?.date} />
+        <Optional>
+          <Field label="Note (optional)">
+            <textarea rows={2} maxLength={1000} name="note" defaultValue={existing?.note} />
+          </Field>
+        </Optional>
+        {wallet.archived && <p className="hint">Restore this wallet to edit the entry.</p>}
+      </Step>
+    </EntryDialog>
   );
 }
 

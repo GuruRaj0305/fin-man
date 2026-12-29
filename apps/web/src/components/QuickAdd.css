@@ -45,6 +45,9 @@ dialog.quick-add {
   justify-content: center;
   gap: 7px;
 }
+.quick-full {
+  flex-shrink: 0;
+}
 .quick-full,
 .quick-source,
 .quick-add summary {
@@ -90,7 +93,7 @@ dialog.quick-add {
   background: var(--green);
   color: var(--card);
 }
-.quick-add .amount-input {
+.quick-add .keypad-display {
   justify-content: center;
   border: none;
   gap: 6px;
@@ -98,12 +101,12 @@ dialog.quick-add {
   font-variant-numeric: tabular-nums;
   color: var(--green);
 }
-.quick-add .amount-input > span {
+.quick-add .keypad-display > span {
   font-size: 25px;
   color: inherit;
   padding: 0;
 }
-.quick-add .amount-input input {
+.quick-add .keypad-display input {
   background: transparent;
   color: inherit;
   font-size: clamp(32px, 11vw, 48px);
@@ -113,10 +116,10 @@ dialog.quick-add {
   box-shadow: none;
   outline: none;
 }
-.quick-add .amount-input input::placeholder {
+.quick-add .keypad-display input::placeholder {
   color: var(--muted);
 }
-.quick-add .amount-input input.long-amount {
+.quick-add .keypad-display input.long-amount {
   font-size: clamp(21px, 7vw, 34px);
 }
 .quick-amounts {
@@ -347,7 +350,7 @@ dialog.quick-add {
   .quick-keypad {
     margin-bottom: 10px;
   }
-  .quick-add .amount-input {
+  .quick-add .keypad-display {
     min-height: 64px;
   }
   .quick-keypad {

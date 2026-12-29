@@ -1,3 +1,4 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, PickStep, Optional, useFlow } from './EntryFlow';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -8,7 +9,7 @@ import {
 } from '@folio/shared';
 import { useWorkspace } from '../App';
 import { today, useSave, displayDate } from '../lib';
-import { Dialog, Field, AmountField, Money, amount, str } from './ui';
+import { Dialog, Field, Money, amount, str } from './ui';
 import { AccountPicker } from './AccountPicker';
 
 export function SocialAction({
@@ -105,6 +106,48 @@ function OwnAccount({
   );
 }
 
+function Tracking({
+  privateRecord,
+  setTracking,
+}: {
+  privateRecord: boolean;
+  setTracking: (value: 'shared' | 'private') => void;
+}) {
+  const flow = useFlow();
+  return (
+    <Step
+      id="mode"
+      auto
+      label="How to track this loan"
+      summary={privateRecord ? 'Private record' : 'With a connection'}
+    >
+      <div className="loan-tracking-options" role="group" aria-label="How to track this loan">
+        <button
+          type="button"
+          aria-pressed={!privateRecord}
+          onClick={() => {
+            setTracking('shared');
+            flow?.next();
+          }}
+        >
+          <strong>With a connection</strong>
+          <span>Both people confirm payments</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={privateRecord}
+          onClick={() => {
+            setTracking('private');
+            flow?.next();
+          }}
+        >
+          <strong>Private record</strong>
+          <span>Manage it yourself, for anyone</span>
+        </button>
+      </div>
+    </Step>
+  );
+}
 export function PersonalLoanDialog({
   connections,
   initialConnection,
@@ -138,7 +181,15 @@ export function PersonalLoanDialog({
     dueError =
       due && due < date ? 'Due date must be on or after the payment or opening date.' : undefined;
   return (
-    <Dialog
+    <EntryDialog
+      steps={[
+        !initialConnection && !initialTracking && !!connections.length && 'mode',
+        'direction',
+        'person',
+        privateRecord && 'funding',
+        'amount',
+        !opening && account.accounts.length !== 1 && 'account',
+      ]}
       title={privateRecord ? 'Record a private loan' : 'Request a personal loan'}
       submit={privateRecord ? 'Save loan' : 'Send loan request'}
       onClose={onClose}
@@ -173,153 +224,165 @@ export function PersonalLoanDialog({
         })
       }
     >
-      <div className="loan-tracking-options" role="group" aria-label="How to track this loan">
-        <button type="button" aria-pressed={!privateRecord} onClick={() => setTracking('shared')}>
-          <strong>With a connection</strong>
-          <span>Both people confirm payments</span>
-        </button>
-        <button type="button" aria-pressed={privateRecord} onClick={() => setTracking('private')}>
-          <strong>Private record</strong>
-          <span>Manage it yourself, for anyone</span>
-        </button>
-      </div>
-      <Field label="Loan direction">
-        <select
-          value={direction}
-          onChange={(e) => setDirection(e.target.value as 'lend' | 'borrow')}
-        >
-          <option value="lend">I lent money</option>
-          <option value="borrow">I borrowed money</option>
-        </select>
-      </Field>
+      <Tracking privateRecord={privateRecord} setTracking={setTracking} />
+      <PickStep
+        id="direction"
+        label="Loan direction"
+        value={direction}
+        onValue={(v) => setDirection(v as 'lend' | 'borrow')}
+        options={[
+          { value: 'lend', label: 'I lent money' },
+          { value: 'borrow', label: 'I borrowed money' },
+        ]}
+      />
       {privateRecord ? (
         <>
-          <div className="form-grid loan-party-fields">
-            <Field label="Person or business name">
+          <Step id="person" label="Person or business">
+            <div className="form-grid loan-party-fields">
+              <Field label="Person or business name">
+                <input
+                  name="counterparty_name"
+                  required
+                  maxLength={120}
+                  placeholder="Who is this loan with?"
+                />
+              </Field>
+              <Field label="Person or business">
+                <select name="counterparty_kind">
+                  <option value="person">Person</option>
+                  <option value="business">Business or other lender</option>
+                </select>
+              </Field>
+            </div>
+            <Field
+              label="Contact (optional)"
+              hint="For your reference. No invitation or message is sent."
+            >
               <input
-                name="counterparty_name"
-                required
-                maxLength={120}
-                placeholder="Who is this loan with?"
+                name="contact"
+                maxLength={254}
+                placeholder="Phone, email or another reference"
               />
             </Field>
-            <Field label="Person or business">
-              <select name="counterparty_kind">
-                <option value="person">Person</option>
-                <option value="business">Business or other lender</option>
-              </select>
-            </Field>
-          </div>
-          <Field
-            label="Contact (optional)"
-            hint="For your reference. No invitation or message is sent."
-          >
-            <input name="contact" maxLength={254} placeholder="Phone, email or another reference" />
-          </Field>
-          <Field label="How should this affect your account?">
-            <select
-              value={funding}
-              onChange={(e) => setFunding(e.target.value as 'payment' | 'opening')}
-            >
-              <option value="payment">Record a payment — update my account</option>
-              <option value="opening">Existing balance — no cash movement</option>
-            </select>
-          </Field>
-          {opening && (
-            <p className="hint loan-form-notice">
-              Use this when the original payment is already reflected in your finances. Enter only
-              the amount still owed on the opening date; add later repayments here.
-            </p>
-          )}
+          </Step>
+          <PickStep
+            id="funding"
+            label="How should this affect your account?"
+            value={funding}
+            onValue={(v) => setFunding(v as 'payment' | 'opening')}
+            options={[
+              { value: 'payment', label: 'Record a payment — update my account' },
+              { value: 'opening', label: 'Existing balance — no cash movement' },
+            ]}
+          />
+          <Step id="review">
+            {opening && (
+              <p className="hint loan-form-notice">
+                Use this when the original payment is already reflected in your finances. Enter only
+                the amount still owed on the opening date; add later repayments here.
+              </p>
+            )}
+          </Step>
         </>
       ) : selected && locked ? (
-        <div className="loan-selected-person">
-          <div>
-            <small>Selected connection</small>
-            <strong>{selected.person.name}</strong>
-            <span className="user-email">{selected.person.email}</span>
-          </div>
-          <button type="button" className="text-link" onClick={() => setLocked(false)}>
-            Change person
-          </button>
-        </div>
-      ) : (
-        <Field
+        <Step
+          id="person"
           label="Connected person"
+          summary={selected.person.name + ' · ' + selected.person.email}
+        >
+          <div className="loan-selected-person">
+            <div>
+              <small>Selected connection</small>
+              <strong>{selected.person.name}</strong>
+              <span className="user-email">{selected.person.email}</span>
+            </div>
+            <button type="button" className="text-link" onClick={() => setLocked(false)}>
+              Change person
+            </button>
+          </div>
+        </Step>
+      ) : (
+        <PickStep
+          id="person"
+          label="Connected person"
+          value={person}
+          required
+          onValue={setPerson}
           error={
             !connections.length
               ? 'An accepted connection is needed for a shared record. Choose Private record to manage a loan yourself.'
               : undefined
           }
-        >
-          <select
-            value={person}
-            required
-            onChange={(e) => {
-              setPerson(e.target.value);
-            }}
-          >
-            <option value="">Choose a connection</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.person.name} · {c.person.email}
-              </option>
-            ))}
-          </select>
-        </Field>
+          options={[
+            { value: '', label: 'Choose a connection' },
+            ...connections.map((c) => ({
+              value: c.id,
+              label: c.person.name + ' · ' + c.person.email,
+            })),
+          ]}
+        />
       )}
-      {!privateRecord && !connections.length && (
-        <Link className="text-link" to="/connections" onClick={onClose}>
-          Manage connections
-        </Link>
-      )}
-      <AmountField label={opening ? 'Outstanding at start' : 'Amount'} />
+      <Step id="person" auto>
+        {!privateRecord && !connections.length && (
+          <Link className="text-link" to="/connections" onClick={onClose}>
+            Manage connections
+          </Link>
+        )}
+      </Step>
+      <MoneyStep
+        suggestions={[50000, 100000, 500000, 1000000]}
+        label={opening ? 'Outstanding at start' : 'Amount'}
+      />
       {!opening && (
         <OwnAccount choice={account} label={direction === 'lend' ? 'Paid from' : 'Received into'} />
       )}
 
-      <div className="form-grid">
-        <Field label={opening ? 'Opening date' : 'Payment date'} error={dateError}>
-          <input
-            type="date"
-            required
-            max={today()}
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </Field>
-        <Field label="Due date (optional)" error={dueError || undefined}>
-          <input type="date" min={date} value={due} onChange={(e) => setDue(e.target.value)} />
-        </Field>
-      </div>
-      <Field label={privateRecord ? 'Private note' : 'Shared note'}>
-        <textarea
-          name="note"
-          maxLength={1000}
-          placeholder={
-            privateRecord ? 'Details for your records' : 'What should the other person know?'
-          }
-        />
-      </Field>
-      <p className="hint">
-        {privateRecord
-          ? opening
-            ? 'Only your record of money owed changes now. Future repayments update the account you select. This record stays private and requires no approval.'
-            : 'Record money already paid. Your selected account and money owed update immediately. This record stays private and requires no approval.'
-          : 'Record money already paid. Both balances update after the other person confirms and selects their own account. Their account details stay private.'}
-      </p>
-      <p className="hint">
-        {privateRecord
-          ? 'This record tracks principal. Record any interest or fees separately as income or expenses.'
-          : 'Shared records are interest-free.'}{' '}
-        For borrowing with interest and EMI schedules,{' '}
-        <Link className="text-link" to="/loans?new=1" onClick={onClose}>
-          use Bank & lender loans
-        </Link>
-        . Folio does not transfer money. A private record stays separate if the person joins Folio
-        later; do not record the same payment twice.
-      </p>
-    </Dialog>
+      <Step id="review">
+        <div className="form-grid">
+          <Field label={opening ? 'Opening date' : 'Payment date'} error={dateError}>
+            <input
+              type="date"
+              required
+              max={today()}
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </Field>
+          <Field label="Due date (optional)" error={dueError || undefined}>
+            <input type="date" min={date} value={due} onChange={(e) => setDue(e.target.value)} />
+          </Field>
+        </div>
+        <Optional label={privateRecord ? 'Private note' : 'Shared note'}>
+          <Field label={privateRecord ? 'Private note' : 'Shared note'}>
+            <textarea
+              name="note"
+              maxLength={1000}
+              placeholder={
+                privateRecord ? 'Details for your records' : 'What should the other person know?'
+              }
+            />
+          </Field>
+        </Optional>
+        <p className="hint">
+          {privateRecord
+            ? opening
+              ? 'Only your record of money owed changes now. Future repayments update the account you select. This record stays private and requires no approval.'
+              : 'Record money already paid. Your selected account and money owed update immediately. This record stays private and requires no approval.'
+            : 'Record money already paid. Both balances update after the other person confirms and selects their own account. Their account details stay private.'}
+        </p>
+        <p className="hint">
+          {privateRecord
+            ? 'This record tracks principal. Record any interest or fees separately as income or expenses.'
+            : 'Shared records are interest-free.'}{' '}
+          For borrowing with interest and EMI schedules,{' '}
+          <Link className="text-link" to="/loans?new=1" onClick={onClose}>
+            use Bank & lender loans
+          </Link>
+          . Folio does not transfer money. A private record stays separate if the person joins Folio
+          later; do not record the same payment twice.
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 export function ConfirmPersonalPayment({
@@ -429,7 +492,8 @@ export function PersonalRepaymentDialog({
           : undefined;
   const tooMuch = Number(value) > loan.outstanding / 100;
   return (
-    <Dialog
+    <EntryDialog
+      steps={['amount', account.accounts.length !== 1 && 'account']}
       title="Record a repayment"
       submit={loan.tracking === 'private' ? 'Save repayment' : 'Send repayment request'}
       onClose={onClose}
@@ -447,42 +511,52 @@ export function PersonalRepaymentDialog({
         })
       }
     >
-      <p>
-        Outstanding{' '}
-        <strong>
-          <Money value={loan.outstanding} currency={loan.currency} />
-        </strong>
-        . Partial repayments are welcome.
-      </p>
-      <AmountField value={suggested || undefined} onChange={(e) => setValue(e.target.value)} />
-      {loan.tracking === 'private' && (
-        <p className="hint">Enter only principal repaid. Record interest and fees separately.</p>
-      )}
-      {tooMuch && (
-        <p className="form-error" role="alert">
-          Repayment cannot exceed the outstanding amount.
+      <Step id="amount" auto>
+        <p>
+          Outstanding{' '}
+          <strong>
+            <Money value={loan.outstanding} currency={loan.currency} />
+          </strong>
+          . Partial repayments are welcome.
         </p>
-      )}
+      </Step>
+      <MoneyStep
+        value={suggested || undefined}
+        onValue={setValue}
+        suggestions={[suggested ?? 0, loan.outstanding, 5000, 10000, 20000, 50000]}
+      />
+      <Step id="review">
+        {loan.tracking === 'private' && (
+          <p className="hint">Enter only principal repaid. Record interest and fees separately.</p>
+        )}
+        {tooMuch && (
+          <p className="form-error" role="alert">
+            Repayment cannot exceed the outstanding amount.
+          </p>
+        )}
+      </Step>
       <OwnAccount choice={account} label={incoming ? 'Received into' : 'Paid from'} />
-      <Field label="Repayment date" error={error}>
-        <input
-          type="date"
+      <Step id="review">
+        <EntryDate
+          label="Repayment date"
           min={minDate}
           max={today()}
           value={date}
-          required
-          onChange={(e) => setDate(e.target.value)}
+          onValue={setDate}
+          error={error}
         />
-      </Field>
-      <Field label={loan.tracking === 'private' ? 'Private note' : 'Shared note'}>
-        <textarea name="note" maxLength={1000} />
-      </Field>
-      <p className="hint">
-        {loan.tracking === 'private'
-          ? 'This repayment updates your selected account and outstanding principal immediately. No approval or notification is needed.'
-          : 'The other person must confirm this payment and select their own account. Until then, balances and outstanding principal stay unchanged. Resolve this request before recording another repayment.'}
-      </p>
-    </Dialog>
+        <Optional label={loan.tracking === 'private' ? 'Private note' : 'Shared note'}>
+          <Field label={loan.tracking === 'private' ? 'Private note' : 'Shared note'}>
+            <textarea name="note" maxLength={1000} />
+          </Field>
+        </Optional>
+        <p className="hint">
+          {loan.tracking === 'private'
+            ? 'This repayment updates your selected account and outstanding principal immediately. No approval or notification is needed.'
+            : 'The other person must confirm this payment and select their own account. Until then, balances and outstanding principal stay unchanged. Resolve this request before recording another repayment.'}
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 export function PersonalCorrectionDialog({

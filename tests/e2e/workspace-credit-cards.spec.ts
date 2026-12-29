@@ -39,14 +39,17 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
     await expect(dialog).toBeHidden();
   };
   await dialog.getByLabel('Card nickname').fill('My daily card');
-  await dialog.getByLabel('Last four digits').fill('0123');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
   await dialog.getByLabel('Credit limit').fill('1000');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await dialog.getByLabel('Last four digits').fill('0123');
   await dialog
     .getByLabel('Statement day')
     .fill(await page.evaluate(() => String(new Date().getDate())));
   await dialog.getByLabel('Track from').fill('2025-01-01');
   await dialog.getByLabel('Payment due day').fill('15');
-  await save('Save changes');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await save('Add credit card');
   await page.getByRole('link', { name: 'My daily card' }).click();
   await expect(page.locator('.credit-digits')).toContainText('0123');
   await expect(cards).toHaveAttribute('aria-current', 'page');
@@ -57,14 +60,15 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
     ['Record refund', '50', '₹300.50'],
   ]) {
     await page.getByRole('button', { name: action, exact: true }).click();
+    await dialog.getByRole('button', { name: 'Full form' }).click();
     await dialog.getByLabel('Amount', { exact: true }).fill(amount);
     await save('Add transaction');
     await expect(balance).toHaveText(total);
   }
   await page.getByRole('button', { name: 'Record payment' }).click();
-  await dialog.getByRole('combobox', { name: 'Paid from' }).fill('Salary');
-  await dialog.getByRole('option', { name: 'Salary bank' }).click();
   await dialog.getByLabel('Amount', { exact: true }).fill('100');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog.getByText('Salary bank', { exact: true })).toBeVisible();
   await save('Record payment');
   await expect(balance).toHaveText('₹200.50');
   await expect(page.locator('.credit-balance')).toContainText('₹799.50');

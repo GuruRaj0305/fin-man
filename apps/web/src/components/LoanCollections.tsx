@@ -1,3 +1,4 @@
+import { EntryDialog, EntryDate, Step, MoneyStep, Optional, PickStep } from './EntryFlow';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -7,7 +8,7 @@ import { useWorkspace } from '../App';
 import { api, displayDate, today, useSave, type LoanView } from '../lib';
 import { AccountPicker } from './AccountPicker';
 import { PersonalRepaymentDialog } from './PersonalLoanForms';
-import { AmountField, DeleteButton, Dialog, Field, Money, amount, str } from './ui';
+import { DeleteButton, Field, Money, amount, str } from './ui';
 
 type Props = { detail: LoanView; onClose: () => void };
 
@@ -30,7 +31,8 @@ function CollectionDialog({ detail, returning, onClose }: Props & { returning: b
   }
   const earliest = loan.sent_date ?? loanTrackingStart(loan);
   return (
-    <Dialog
+    <EntryDialog
+      steps={['amount', accounts.length !== 1 && 'account']}
       title={(returning ? 'Return to ' : 'Collect from ') + loan.on_behalf_of}
       onClose={onClose}
       submit={returning ? 'Record return' : 'Record collection'}
@@ -48,25 +50,31 @@ function CollectionDialog({ detail, returning, onClose }: Props & { returning: b
         })
       }
     >
-      <AmountField key={suggestion.revision} value={suggestion.value || undefined} />
-      {!returning && coverage!.covered > 0 && coverage!.to_collect > coverage!.covered && (
-        <div className="collection-suggestions">
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => suggest(coverage!.covered)}
-          >
-            Shortfall <Money value={coverage!.covered} />
-          </button>
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => suggest(coverage!.to_collect)}
-          >
-            With next EMI <Money value={coverage!.to_collect} />
-          </button>
-        </div>
-      )}
+      <MoneyStep
+        key={suggestion.revision}
+        value={suggestion.value || undefined}
+        suggestions={[suggestion.value, coverage!.to_collect, 5000, 10000, 20000, 50000]}
+      />
+      <Step id="amount" auto>
+        {!returning && coverage!.covered > 0 && coverage!.to_collect > coverage!.covered && (
+          <div className="collection-suggestions">
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => suggest(coverage!.covered)}
+            >
+              Shortfall <Money value={coverage!.covered} />
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => suggest(coverage!.to_collect)}
+            >
+              With next EMI <Money value={coverage!.to_collect} />
+            </button>
+          </div>
+        )}
+      </Step>
       <AccountPicker
         label={returning ? 'Returned from' : 'Received into'}
         accounts={accounts}
@@ -74,24 +82,23 @@ function CollectionDialog({ detail, returning, onClose }: Props & { returning: b
         onChange={setAccount}
         error={!accounts.length ? 'Add an account to record this payment.' : undefined}
       />
-      <Field label={returning ? 'Return date' : 'Collection date'}>
-        <input
-          name="date"
-          type="date"
-          required
+      <Step id="review">
+        <EntryDate
+          label={returning ? 'Return date' : 'Collection date'}
           min={earliest}
           max={today()}
-          defaultValue={today()}
         />
-      </Field>
-      <Field label="Note (optional)">
-        <textarea name="note" maxLength={500} rows={2} />
-      </Field>
-      <p className="hint">
-        Record only money already {returning ? 'returned' : 'received'}. This updates your account.
-        Record the lender payment separately when you make it.
-      </p>
-    </Dialog>
+        <Optional>
+          <Field label="Note (optional)">
+            <textarea name="note" maxLength={500} rows={2} />
+          </Field>
+        </Optional>
+        <p className="hint">
+          Record only money already {returning ? 'returned' : 'received'}. This updates your
+          account. Record the lender payment separately when you make it.
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 
@@ -109,7 +116,8 @@ function SharePlan({ detail, onClose }: Props) {
       ? detail.schedule.reduce((n, p) => n + p.amount, 0)
       : undefined;
   return (
-    <Dialog
+    <EntryDialog
+      steps={['connection', 'amount']}
       title="Share an EMI agreement"
       submit="Send loan request"
       onClose={onClose}
@@ -126,52 +134,58 @@ function SharePlan({ detail, onClose }: Props) {
         })
       }
     >
-      {connections.isPending ? (
-        <p>Loading connections…</p>
-      ) : connections.isError ? (
-        <p className="form-error" role="alert">
-          {connections.error.message}
+      <Step id="connection" auto>
+        {connections.isPending ? (
+          <p>Loading connections…</p>
+        ) : connections.isError ? (
+          <p className="form-error" role="alert">
+            {connections.error.message}
+          </p>
+        ) : !accepted.length ? (
+          <p>
+            Connect with your friend first.{' '}
+            <Link className="text-link" onClick={onClose} to="/connections">
+              Open Connections
+            </Link>
+          </p>
+        ) : (
+          <PickStep
+            id="connection"
+            label="Connection"
+            name="connection_id"
+            required
+            initial=""
+            options={[
+              { value: '', label: 'Choose your friend', disabled: true },
+              ...accepted.map((c) => ({
+                value: c.id,
+                label: c.person.name + ' · ' + c.person.email,
+              })),
+            ]}
+          />
+        )}
+      </Step>
+      <MoneyStep label="Agreed total including interest and fees" value={forecast} />
+      <Step id="review">
+        <p className="hint">
+          {forecast ? 'The suggested total uses recorded payments and your forecast. ' : ''}Confirm
+          the full amount with your friend. This total stays fixed even if the lender changes your
+          EMI.
         </p>
-      ) : !accepted.length ? (
-        <p>
-          Connect with your friend first.{' '}
-          <Link className="text-link" onClick={onClose} to="/connections">
-            Open Connections
-          </Link>
-        </p>
-      ) : (
-        <Field label="Connection">
-          <select name="connection_id" required defaultValue="">
-            <option value="" disabled>
-              Choose your friend
-            </option>
-            {accepted.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.person.name} · {c.person.email}
-              </option>
-            ))}
-          </select>
+        <Field label="Shared note">
+          <textarea
+            name="note"
+            maxLength={1000}
+            rows={2}
+            placeholder="e.g. Monthly amount and due date"
+          />
         </Field>
-      )}
-      <AmountField label="Agreed total including interest and fees" value={forecast} />
-      <p className="hint">
-        {forecast ? 'The suggested total uses recorded payments and your forecast. ' : ''}Confirm
-        the full amount with your friend. This total stays fixed even if the lender changes your
-        EMI.
-      </p>
-      <Field label="Shared note">
-        <textarea
-          name="note"
-          maxLength={1000}
-          rows={2}
-          placeholder="e.g. Monthly amount and due date"
-        />
-      </Field>
-      <p className="hint">
-        Your friend sees the agreed total, amount disbursed, date and shared note. Your lender and
-        accounts stay private. Both of you will confirm collections.
-      </p>
-    </Dialog>
+        <p className="hint">
+          Your friend sees the agreed total, amount disbursed, date and shared note. Your lender and
+          accounts stay private. Both of you will confirm collections.
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 

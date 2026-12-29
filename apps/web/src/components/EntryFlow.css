@@ -1,0 +1,89 @@
+.entry-fields,
+.entry-step:not([hidden]) {
+  display: contents;
+}
+.entry-flow .dialog-head h2 {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.3;
+}
+.entry-flow .dialog-head .icon-btn {
+  flex-shrink: 0;
+}
+.entry-flow .form-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.entry-flow .form-grid > .btn {
+  margin-top: 10px;
+}
+.entry-flow .entry-step > p {
+  margin-bottom: 16px;
+}
+.entry-question {
+  font-size: 16px;
+  font-weight: 550;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.entry-flow .field input,
+.entry-flow .field select,
+.entry-flow .field textarea {
+  font-size: 16px;
+  min-height: 46px;
+}
+.entry-flow .entry-review {
+  margin: 0 0 18px;
+}
+.entry-flow .entry-review button {
+  justify-content: space-between;
+  padding: 12px 0;
+}
+.entry-review small,
+.entry-review strong {
+  display: block;
+  font-weight: 500;
+}
+.entry-review small {
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.entry-review strong {
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.entry-review svg {
+  flex-shrink: 0;
+  color: var(--green);
+}
+.entry-flow .entry-optional {
+  margin-bottom: 10px;
+}
+.entry-flow .entry-step > .hint {
+  margin-top: 12px;
+}
+.entry-flow .quick-dates {
+  margin-top: 0;
+}
+.entry-flow .entry-question + .quick-accounts,
+.entry-flow .entry-question + .quick-categories {
+  margin-bottom: 10px;
+}
+.entry-flow .transaction-types > button {
+  text-transform: none;
+}
+.entry-review small {
+  font-size: 12px;
+}
+.entry-review strong {
+  font-size: 15px;
+}
+.entry-review .review-amount strong:last-child {
+  font-size: clamp(20px, 6vw, 26px);
+  font-weight: 600;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+.entry-flow .quick-dates button:disabled {
+  opacity: 0.45;
+}

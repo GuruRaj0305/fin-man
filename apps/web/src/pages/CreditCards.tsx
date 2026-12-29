@@ -1,3 +1,4 @@
+import { EntryDialog, EntryDate, Step, MoneyStep } from '../components/EntryFlow';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CreditCard, CalendarDays, Archive, Link2, Pencil } from 'lucide-react';
@@ -16,7 +17,6 @@ import { AccountDialog, TransactionDialog } from '../components/forms';
 import { AccountPicker } from '../components/AccountPicker';
 import {
   AddButton,
-  AmountField,
   Dialog,
   Empty,
   Field,
@@ -456,7 +456,8 @@ function CardPayment({
     (a) => !a.archived && a.currency === account.currency && cardPaymentSource(a),
   );
   return (
-    <Dialog
+    <EntryDialog
+      steps={['amount', accounts.length !== 1 && 'account']}
       title={'Payment to ' + account.name}
       submit="Record payment"
       onClose={onClose}
@@ -475,10 +476,12 @@ function CardPayment({
         });
       }}
     >
-      <p className="hint">
-        Record a payment you already made. This transfer reduces your cash balance without counting
-        another expense. Any excess stays as credit on the card.
-      </p>
+      <Step id="review">
+        <p className="hint">
+          Record a payment you already made. This transfer reduces your cash balance without
+          counting another expense. Any excess stays as credit on the card.
+        </p>
+      </Step>
       <AccountPicker
         label="Paid from"
         accounts={accounts}
@@ -491,23 +494,21 @@ function CardPayment({
         }
       />
       <div className="form-grid">
-        <AmountField value={summary.billed || summary.outstanding || undefined} />
-        <Field label="Payment date">
-          <input
-            type="date"
-            required
-            name="date"
-            min={account.card!.opening_date}
-            max={today()}
-            defaultValue={today()}
-          />
-        </Field>
+        <MoneyStep
+          value={summary.billed || summary.outstanding || undefined}
+          suggestions={[summary.billed, summary.outstanding, 50000, 100000, 200000, 500000]}
+        />
+        <Step id="review">
+          <EntryDate label="Payment date" min={account.card!.opening_date} max={today()} />
+        </Step>
       </div>
-      <p className="hint">
-        Statement remaining <Money value={summary.billed} /> · Total outstanding{' '}
-        <Money value={summary.outstanding} />
-      </p>
-    </Dialog>
+      <Step id="review">
+        <p className="hint">
+          Statement remaining <Money value={summary.billed} /> · Total outstanding{' '}
+          <Money value={summary.outstanding} />
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 
@@ -538,7 +539,8 @@ function LimitDialog({ existing, onClose }: { existing?: CardLimit; onClose: () 
       </Dialog>
     );
   return (
-    <Dialog
+    <EntryDialog
+      steps={!existing && ['name', 'amount']}
       title={existing ? 'Edit shared limit' : 'Create shared limit'}
       submit={existing ? 'Save changes' : 'Create shared limit'}
       onClose={onClose}
@@ -554,61 +556,70 @@ function LimitDialog({ existing, onClose }: { existing?: CardLimit; onClose: () 
         });
       }}
     >
-      <Field label="Limit name">
-        <input
-          name="name"
-          autoFocus
-          required
-          maxLength={120}
-          placeholder="e.g. Travel cards"
-          defaultValue={existing?.name}
-        />
-      </Field>
-      <AmountField name="credit_limit" label="Shared credit limit" value={existing?.credit_limit} />
-      {cards.length > 0 && (
-        <fieldset className="limit-options">
-          <legend>Cards sharing this limit</legend>
-          {cards.map((a) => {
-            const other =
-              a.card?.limit_id && a.card.limit_id !== existing?.id
-                ? data.card_limits.find((l) => l.id === a.card?.limit_id)
-                : undefined;
-            return (
-              <label key={a.id}>
-                <input
-                  type="checkbox"
-                  name="cards"
-                  value={a.id}
-                  disabled={!!other}
-                  defaultChecked={!!existing && a.card?.limit_id === existing.id}
-                />
-                <span>
-                  {a.name} {a.card?.last_four && '••' + a.card.last_four}
-                  {a.archived ? ' (archived)' : ''}
-                  <small>
-                    {other ? (
-                      'Linked to ' + other.name
-                    ) : (
-                      <>
-                        Individual limit <Money value={a.card!.credit_limit} />
-                      </>
-                    )}
-                  </small>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
-      )}
-      <p className="hint">
-        Choose cards now or select this limit when adding a card. Unchecking a card restores its
-        individual limit. Bills and transaction history stay separate.
-      </p>
-      {existing && (
-        <button type="button" className="text-btn danger" onClick={() => setRemove(true)}>
-          Remove shared limit
-        </button>
-      )}
-    </Dialog>
+      <Step id="name" label="Limit name">
+        <Field label="Limit name">
+          <input
+            name="name"
+            autoFocus
+            required
+            maxLength={120}
+            placeholder="e.g. Travel cards"
+            defaultValue={existing?.name}
+          />
+        </Field>
+      </Step>
+      <MoneyStep
+        name="credit_limit"
+        label="Shared credit limit"
+        value={existing?.credit_limit}
+        suggestions={[2500000, 5000000, 10000000, 20000000]}
+      />
+      <Step id="review">
+        {cards.length > 0 && (
+          <fieldset className="limit-options">
+            <legend>Cards sharing this limit</legend>
+            {cards.map((a) => {
+              const other =
+                a.card?.limit_id && a.card.limit_id !== existing?.id
+                  ? data.card_limits.find((l) => l.id === a.card?.limit_id)
+                  : undefined;
+              return (
+                <label key={a.id}>
+                  <input
+                    type="checkbox"
+                    name="cards"
+                    value={a.id}
+                    disabled={!!other}
+                    defaultChecked={!!existing && a.card?.limit_id === existing.id}
+                  />
+                  <span>
+                    {a.name} {a.card?.last_four && '••' + a.card.last_four}
+                    {a.archived ? ' (archived)' : ''}
+                    <small>
+                      {other ? (
+                        'Linked to ' + other.name
+                      ) : (
+                        <>
+                          Individual limit <Money value={a.card!.credit_limit} />
+                        </>
+                      )}
+                    </small>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
+        <p className="hint">
+          Choose cards now or select this limit when adding a card. Unchecking a card restores its
+          individual limit. Bills and transaction history stay separate.
+        </p>
+        {existing && (
+          <button type="button" className="text-btn danger" onClick={() => setRemove(true)}>
+            Remove shared limit
+          </button>
+        )}
+      </Step>
+    </EntryDialog>
   );
 }

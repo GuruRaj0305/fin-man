@@ -217,6 +217,7 @@ export function Dialog({
   wide = false,
   showCancel = true,
   submitDisabled = false,
+  onAdvance,
 }: {
   title: string;
   children: ReactNode;
@@ -230,6 +231,7 @@ export function Dialog({
   wide?: boolean;
   showCancel?: boolean;
   submitDisabled?: boolean;
+  onAdvance?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     backdropPressed = useRef(false),
@@ -242,6 +244,7 @@ export function Dialog({
   }, []);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (onAdvance) return onAdvance();
     if (!submit || pending || submitDisabled || !navigator.onLine) return;
     setPending(true);
     setError('');
@@ -292,7 +295,7 @@ export function Dialog({
           <X size={20} />
         </button>
       </div>
-      <form onSubmit={save}>
+      <form onSubmit={save} noValidate={!!onAdvance}>
         <div
           className="dialog-body"
           ref={(body) => {

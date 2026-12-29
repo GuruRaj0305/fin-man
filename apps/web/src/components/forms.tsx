@@ -1,3 +1,12 @@
+import {
+  EntryDialog,
+  MoneyStep,
+  PickStep,
+  Step,
+  TimelineStep,
+  useFlow,
+  mobileEntry,
+} from './EntryFlow';
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -57,7 +66,29 @@ export function AccountDialog({
     currency = useCurrency(),
     [type, setType] = useState(existing?.type ?? (loan ? 'loan' : card ? 'credit_card' : 'bank'));
   return (
-    <Dialog
+    <EntryDialog
+      confirm={
+        type === 'credit_card'
+          ? 'Add credit card'
+          : type === 'loan'
+            ? plan
+              ? 'Add EMI plan'
+              : 'Add loan'
+            : 'Add account'
+      }
+      steps={
+        !existing && [
+          !loan && !card && 'type',
+          type === 'loan' && 'borrower',
+          'name',
+          type === 'cash' && 'cash',
+          ...(type === 'loan'
+            ? ['amount', 'origin', 'terms']
+            : type === 'credit_card'
+              ? [!!data.card_limits.length && 'limit', !shared && 'credit', 'billing']
+              : [!(type === 'cash' && flexible) && 'balance']),
+        ]
+      }
       title={
         type === 'credit_card'
           ? existing
@@ -117,180 +148,160 @@ export function AccountDialog({
         if (!existing && saved.on_behalf_of) destination.current = '/loans/' + saved.id;
       }}
     >
-      <Field label={type === 'credit_card' ? 'Card nickname' : 'Account name'}>
-        <input
-          autoFocus
-          name="name"
-          required
-          maxLength={120}
-          defaultValue={existing?.name ?? plan?.name}
-          placeholder={
-            type === 'credit_card'
-              ? 'e.g. Everyday Visa'
-              : loan
-                ? 'e.g. Car loan'
-                : 'e.g. Everyday account'
-          }
-        />
-      </Field>
-      {!loan && !card && !existing?.card && (
-        <Field label="Account type">
-          <select
-            name="type"
-            value={type}
-            onChange={(e) => setType(e.target.value as Account['type'])}
-          >
-            <option value="bank">Bank · current</option>
-            <option value="savings">Savings</option>
-            <option value="cash">Cash</option>
-            <option value="investment">Investment cash</option>
-            {!existing && !loan && <option value="credit_card">Credit card</option>}
-            <option value="loan">Loan</option>
-          </select>
+      <Step
+        id="name"
+        label={type === 'credit_card' ? 'Card nickname' : 'Account name'}
+        auto={type === 'loan'}
+      >
+        <Field label={type === 'credit_card' ? 'Card nickname' : 'Account name'}>
+          <input
+            autoFocus
+            name="name"
+            required
+            maxLength={120}
+            defaultValue={existing?.name ?? plan?.name}
+            placeholder={
+              type === 'credit_card'
+                ? 'e.g. Everyday Visa'
+                : type === 'loan'
+                  ? 'e.g. Car loan'
+                  : 'e.g. Everyday account'
+            }
+          />
         </Field>
+      </Step>
+      {!loan && !card && !existing?.card && (
+        <PickStep
+          id="type"
+          label="Account type"
+          name="type"
+          value={type}
+          onValue={(v) => setType(v as Account['type'])}
+          options={[
+            { value: 'bank', label: 'Bank · current' },
+            { value: 'savings', label: 'Savings' },
+            { value: 'cash', label: 'Cash' },
+            { value: 'investment', label: 'Investment cash' },
+            ...(!existing ? [{ value: 'credit_card', label: 'Credit card' }] : []),
+            { value: 'loan', label: 'Loan' },
+          ]}
+        />
       )}
       {type === 'cash' && (
-        <fieldset className="cash-mode">
-          <legend>Cash tracking</legend>
-          <label>
-            <input
-              type="radio"
-              name="cash_mode"
-              value="flexible"
-              checked={flexible}
-              onChange={() => setFlexible(true)}
-            />
-            <span>
-              Flexible
-              <small>
-                Log purchases and lost cash whenever you want. No balance to maintain. Excluded from
-                net worth.
-              </small>
-            </span>
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="cash_mode"
-              value="tracked"
-              checked={!flexible}
-              onChange={() => setFlexible(false)}
-            />
-            <span>
-              Track balance
-              <small>
-                Use an opening amount and all wallet activity to calculate cash on hand.
-              </small>
-            </span>
-          </label>
-          {existing?.type === 'cash' && existing.flexible_cash !== flexible && (
-            <p className="hint">
-              Changing this setting recalculates net worth for the entire wallet history. Your
-              transactions stay saved.
-            </p>
-          )}
-        </fieldset>
+        <CashTracking flexible={flexible} setFlexible={setFlexible} existing={existing} />
       )}
       {type === 'credit_card' ? (
         <>
-          <p className="hint">
-            Use a nickname only. Never enter a full card number, security code or PIN.
-          </p>
+          <Step id="name" auto>
+            <p className="hint">
+              Use a nickname only. Never enter a full card number, security code or PIN.
+            </p>
+          </Step>
           {data.card_limits.length > 0 && (
-            <Field
+            <PickStep
+              id="limit"
               label="Limit type"
+              value={limitId}
+              onValue={setLimitId}
               hint={
                 shared
                   ? 'All cards in this group draw from the same limit. Manage the group on Credit cards.'
                   : 'Use a shared limit for cards that draw on the same credit line.'
               }
-            >
-              <select value={limitId} onChange={(e) => setLimitId(e.target.value)}>
-                <option value="">Individual limit</option>
-                {data.card_limits
+              options={[
+                { value: '', label: 'Individual limit' },
+                ...data.card_limits
                   .filter((l) => !existing?.archived || l.id === existing.card?.limit_id)
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      Shared · {l.name}
-                    </option>
-                  ))}
-              </select>
-            </Field>
+                  .map((l) => ({ value: l.id, label: 'Shared · ' + l.name })),
+              ]}
+            />
           )}
           <div className="form-grid">
-            <Field label="Last four digits (optional)">
-              <input
-                name="last_four"
-                inputMode="numeric"
-                maxLength={4}
-                pattern="[0-9]{4}"
-                autoComplete="off"
-                defaultValue={existing?.card?.last_four}
-              />
-            </Field>
+            <Step id="billing" auto>
+              <Field label="Last four digits (optional)">
+                <input
+                  name="last_four"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="[0-9]{4}"
+                  autoComplete="off"
+                  defaultValue={existing?.card?.last_four}
+                />
+              </Field>
+            </Step>
             {shared ? (
-              <div className="field">
-                <span>Shared limit</span>
-                <strong>
-                  <Money value={shared.credit_limit} />
-                </strong>
-              </div>
+              <Step id="billing" auto>
+                <div className="field">
+                  <span>Shared limit</span>
+                  <strong>
+                    <Money value={shared.credit_limit} />
+                  </strong>
+                </div>
+              </Step>
             ) : (
-              <AmountField
+              <MoneyStep
+                id="credit"
+                suggestions={[2500000, 5000000, 10000000, 20000000]}
                 label="Credit limit"
                 name="credit_limit"
                 value={existing?.card?.credit_limit}
               />
             )}
-            <Field label="Statement day">
-              <input
-                type="number"
-                required
-                min="1"
-                max="31"
-                name="statement_day"
-                placeholder="1–31"
-                defaultValue={existing?.card?.statement_day}
+            <Step id="billing" label="Billing cycle" auto>
+              <Field label="Statement day">
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  max="31"
+                  name="statement_day"
+                  placeholder="1–31"
+                  defaultValue={existing?.card?.statement_day}
+                />
+              </Field>
+              <Field label="Payment due day">
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  max="31"
+                  name="due_day"
+                  placeholder="1–31"
+                  defaultValue={existing?.card?.due_day}
+                />
+              </Field>
+              <Field label="Track from">
+                <input
+                  type="date"
+                  required
+                  name="opening_date"
+                  max={today()}
+                  defaultValue={existing?.card?.opening_date ?? today()}
+                />
+              </Field>
+              <AmountField
+                label="Opening debt"
+                name="opening_debt"
+                min="0"
+                value={existing?.card ? -existing.opening_balance : 0}
               />
-            </Field>
-            <Field label="Payment due day">
-              <input
-                type="number"
-                required
-                min="1"
-                max="31"
-                name="due_day"
-                placeholder="1–31"
-                defaultValue={existing?.card?.due_day}
-              />
-            </Field>
-            <Field label="Track from">
-              <input
-                type="date"
-                required
-                name="opening_date"
-                max={today()}
-                defaultValue={existing?.card?.opening_date ?? today()}
-              />
-            </Field>
-            <AmountField
-              label="Opening debt"
-              name="opening_debt"
-              min="0"
-              value={existing?.card ? -existing.opening_balance : 0}
-            />
+            </Step>
           </div>
-          <p className="hint">
-            Enter what you owed before the tracking date. To start with an existing bill, use its
-            statement date and unpaid balance. Add only later activity.
-          </p>
-          <p className="hint">
-            The statement includes the closing day. Payment falls on the next due day. Short months
-            use their last day. Changing dates recalculates statement history.
-          </p>
+          <Step id="billing">
+            <p className="hint">
+              Enter what you owed before the tracking date. To start with an existing bill, use its
+              statement date and unpaid balance. Add only later activity.
+            </p>
+            <p className="hint">
+              The statement includes the closing day. Payment falls on the next due day. Short
+              months use their last day. Changing dates recalculates statement history.
+            </p>
+          </Step>
         </>
       ) : type === 'cash' && flexible ? null : type !== 'loan' ? (
-        <AmountField
+        <MoneyStep
+          id="balance"
+          suggestions={[0, 100000, 500000, 1000000]}
           label="Opening balance"
           name="opening_balance"
           value={existing?.opening_balance ?? 0}
@@ -299,7 +310,62 @@ export function AccountDialog({
       ) : (
         <LoanFields existing={existing} lender={plan?.lender} data={data} />
       )}
-    </Dialog>
+    </EntryDialog>
+  );
+}
+function CashTracking({
+  flexible,
+  setFlexible,
+  existing,
+}: {
+  flexible: boolean;
+  setFlexible: (v: boolean) => void;
+  existing?: Account;
+}) {
+  const flow = useFlow();
+  return (
+    <Step id="cash" label="Cash tracking" auto summary={flexible ? 'Flexible' : 'Track balance'}>
+      <fieldset className="cash-mode">
+        <legend>Cash tracking</legend>
+        <label>
+          <input
+            type="radio"
+            name="cash_mode"
+            value="flexible"
+            checked={flexible}
+            onChange={() => setFlexible(true)}
+            onClick={() => flow?.next()}
+          />
+          <span>
+            Flexible
+            <small>
+              Log purchases and lost cash whenever you want. No balance to maintain. Excluded from
+              net worth.
+            </small>
+          </span>
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="cash_mode"
+            value="tracked"
+            checked={!flexible}
+            onChange={() => setFlexible(false)}
+            onClick={() => flow?.next()}
+          />
+          <span>
+            Track balance
+            <small>Use an opening amount and all wallet activity to calculate cash on hand.</small>
+          </span>
+        </label>
+        {existing?.type === 'cash' && existing.flexible_cash !== flexible && (
+          <p className="hint">
+            Changing this setting recalculates net worth for the entire wallet history. Your
+            transactions stay saved.
+          </p>
+        )}
+      </fieldset>
+    </Step>
   );
 }
 export async function archiveAccount(save: ReturnType<typeof useSave>, a: Account) {
@@ -316,7 +382,7 @@ export function TransactionDialog({
   existing,
   defaultAccountId,
   defaultType = 'expense',
-  guided = false,
+  guided = !existing && mobileEntry(),
 }: {
   data: Dataset;
   userId: number;
@@ -628,7 +694,9 @@ export function TransactionDialog({
 export function HoldingDialog({ existing, onClose }: { existing?: Holding; onClose: () => void }) {
   const save = useSave();
   return (
-    <Dialog
+    <EntryDialog
+      confirm="Add investment"
+      steps={!existing && ['asset', 'name']}
       title={existing ? 'Edit holding' : 'Plant a new investment'}
       onClose={onClose}
       onSubmit={async (f) => {
@@ -643,38 +711,43 @@ export function HoldingDialog({ existing, onClose }: { existing?: Holding; onClo
         });
       }}
     >
-      <Field label="Holding name">
-        <input
-          autoFocus
-          name="name"
-          required
-          maxLength={120}
-          defaultValue={existing?.name}
-          placeholder="e.g. Nifty 50 index fund"
-        />
-      </Field>
-      <Field label="Asset type">
-        <select name="asset_type" defaultValue={existing?.asset_type ?? 'mutual_fund'}>
-          {['stock', 'mutual_fund', 'fd', 'gold', 'crypto', 'other'].map((t) => (
-            <option key={t} value={t}>
-              {t.replaceAll('_', ' ')}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="Units / quantity (optional)">
-        <input
-          name="units"
-          inputMode="decimal"
-          pattern="\d+(\.\d{1,8})?"
-          defaultValue={existing?.units ?? ''}
-        />
-      </Field>
-      <p className="hint">
-        After adding a holding, record a buy entry and update its current value. Holdings are
-        tracked separately from account cash.
-      </p>
-    </Dialog>
+      <Step id="name" label="Holding name">
+        <Field label="Holding name">
+          <input
+            autoFocus
+            name="name"
+            required
+            maxLength={120}
+            defaultValue={existing?.name}
+            placeholder="e.g. Nifty 50 index fund"
+          />
+        </Field>
+      </Step>
+      <PickStep
+        id="asset"
+        label="Asset type"
+        name="asset_type"
+        initial={existing?.asset_type ?? 'mutual_fund'}
+        options={['stock', 'mutual_fund', 'fd', 'gold', 'crypto', 'other'].map((value) => ({
+          value,
+          label: value.replaceAll('_', ' '),
+        }))}
+      />
+      <Step id="review">
+        <Field label="Units / quantity (optional)">
+          <input
+            name="units"
+            inputMode="decimal"
+            pattern="\d+(\.\d{1,8})?"
+            defaultValue={existing?.units ?? ''}
+          />
+        </Field>
+        <p className="hint">
+          After adding a holding, record a buy entry and update its current value. Holdings are
+          tracked separately from account cash.
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 export function GoalDialog({
@@ -688,8 +761,13 @@ export function GoalDialog({
 }) {
   const save = useSave(),
     currency = useCurrency();
+  const savings = data.accounts.filter(
+    (a) => a.type === 'savings' && a.currency === currency && !a.archived,
+  );
   return (
-    <Dialog
+    <EntryDialog
+      confirm="Add goal"
+      steps={!existing && ['name', 'amount', 'timeline', !!savings.length && 'tracking']}
       title={existing ? 'Edit your goal' : 'Give your savings a purpose'}
       onClose={onClose}
       onSubmit={async (f) => {
@@ -705,37 +783,42 @@ export function GoalDialog({
         });
       }}
     >
-      <Field label="Goal name">
-        <input
-          autoFocus
-          name="name"
-          required
-          maxLength={120}
-          defaultValue={existing?.name}
-          placeholder="e.g. The freedom fund"
-        />
-      </Field>
-      <AmountField label="Target amount" value={existing?.target_amount} />
-      <Field label="Target date">
-        <input type="date" name="target_date" required defaultValue={existing?.target_date} />
-      </Field>
-      <Field label="How will you track it?">
-        <select name="account_id" defaultValue={existing?.account_id ?? ''}>
-          <option value="">Manual contributions</option>
-          {data.accounts
-            .filter((a) => a.type === 'savings' && a.currency === currency && !a.archived)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} · account balance
-              </option>
-            ))}
-        </select>
-      </Field>
-      <p className="hint">
-        Linked goals follow the entire savings account balance. Manual goals track contributions
-        separately and do not add to net worth.
-      </p>
-    </Dialog>
+      <Step id="name" label="Goal name">
+        <Field label="Goal name">
+          <input
+            autoFocus
+            name="name"
+            required
+            maxLength={120}
+            defaultValue={existing?.name}
+            placeholder="e.g. The freedom fund"
+          />
+        </Field>
+      </Step>
+      <MoneyStep
+        label="Target amount"
+        value={existing?.target_amount}
+        recent={data.goals.map((g) => g.target_amount)}
+        suggestions={[1000000, 2500000, 5000000, 10000000]}
+      />
+      <TimelineStep date={existing?.target_date} />
+      <PickStep
+        id="tracking"
+        label="How will you track it?"
+        name="account_id"
+        initial={existing?.account_id ?? ''}
+        options={[
+          { value: '', label: 'Manual contributions' },
+          ...savings.map((a) => ({ value: a.id, label: a.name + ' · account balance' })),
+        ]}
+      />
+      <Step id="review">
+        <p className="hint">
+          Linked goals follow the entire savings account balance. Manual goals track contributions
+          separately and do not add to net worth.
+        </p>
+      </Step>
+    </EntryDialog>
   );
 }
 export function BudgetDialog({
@@ -750,8 +833,12 @@ export function BudgetDialog({
   onClose: () => void;
 }) {
   const save = useSave();
+  const categories = data.categories.filter((c) => c.type === 'expense' && !c.archived);
+  const [category, setCategory] = useState(existing?.category_id ?? categories[0]?.id ?? '');
   return (
-    <Dialog
+    <EntryDialog
+      confirm="Add budget"
+      steps={!existing && ['category', 'amount', 'timeline']}
       title={existing ? 'Adjust your budget' : 'Make room for what matters'}
       onClose={onClose}
       onSubmit={async (f) => {
@@ -762,22 +849,28 @@ export function BudgetDialog({
         });
       }}
     >
-      <Field label="Expense category">
-        <select name="category_id" required defaultValue={existing?.category_id}>
-          {data.categories
-            .filter((c) => c.type === 'expense' && !c.archived)
-            .map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-        </select>
-      </Field>
-      <Field label="Month">
-        <input name="month" type="month" required defaultValue={existing?.month ?? month} />
-      </Field>
-      <AmountField label="Monthly limit" value={existing?.amount} />
-    </Dialog>
+      <PickStep
+        id="category"
+        name="category_id"
+        label="Expense category"
+        grid
+        required
+        initial={existing?.category_id}
+        options={categories.map((c) => ({ value: c.id, label: c.name }))}
+        onValue={setCategory}
+        error={!categories.length ? 'Add an expense category first.' : undefined}
+      />
+      <TimelineStep month={existing?.month ?? month} />
+      <MoneyStep
+        label="Monthly limit"
+        value={existing?.amount}
+        suggestions={[50000, 100000, 200000, 500000]}
+        recent={data.budgets
+          .filter((b) => b.category_id === category)
+          .sort((a, b) => b.month.localeCompare(a.month))
+          .map((b) => b.amount)}
+      />
+    </EntryDialog>
   );
 }
 export function CategoryDialog({
@@ -791,7 +884,9 @@ export function CategoryDialog({
 }) {
   const save = useSave();
   return (
-    <Dialog
+    <EntryDialog
+      steps={!existing && []}
+      confirm="Add category"
       title={existing ? 'Edit category' : 'Add a category'}
       onClose={onClose}
       onSubmit={async (f) => {
@@ -809,12 +904,17 @@ export function CategoryDialog({
       <Field label="Name">
         <input name="name" required maxLength={120} autoFocus defaultValue={existing?.name} />
       </Field>
-      <Field label="Type">
-        <select name="type" defaultValue={existing?.type ?? defaultType}>
-          <option value="expense">Expense</option>
-          <option value="income">Income</option>
-        </select>
-      </Field>
-    </Dialog>
+      <PickStep
+        id="review"
+        label="Type"
+        name="type"
+        segmented
+        initial={existing?.type ?? defaultType}
+        options={[
+          { value: 'expense', label: 'Expense' },
+          { value: 'income', label: 'Income' },
+        ]}
+      />
+    </EntryDialog>
   );
 }
