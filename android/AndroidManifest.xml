@@ -1,0 +1,40 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="in.gururajhr.folio.smart">
+  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.VIEW"/>
+      <data android:scheme="upi" android:host="pay"/>
+    </intent>
+    <package android:name="com.google.android.apps.nbu.paisa.user"/>
+    <package android:name="com.phonepe.app"/>
+    <package android:name="net.one97.paytm"/>
+    <package android:name="in.org.npci.upiapp"/>
+    <package android:name="com.dreamplug.androidapp"/>
+    <package android:name="indwin.c3.shareapp"/>
+    <package android:name="com.csam.icici.bank.imobile"/>
+    <package android:name="com.snapwork.hdfc"/>
+    <package android:name="com.sbi.lotusintouch"/>
+    <package android:name="com.axis.mobile"/>
+    <package android:name="com.msf.kbank.mobile"/>
+  </queries>
+  <application android:label="Folio Smart" android:theme="@style/Folio" android:icon="@drawable/folio"
+      android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+    <activity android:name="in.gururajhr.folio.MainActivity" android:exported="true"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service android:name="in.gururajhr.folio.Payments" android:exported="false"
+        android:label="Folio Smart payment alerts"
+        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService"/>
+      </intent-filter>
+    </service>
+    <service android:name="in.gururajhr.folio.Sync" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+  </application>
+</manifest>

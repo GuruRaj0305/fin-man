@@ -1,3 +1,4 @@
+import { SmartActivity } from '../smart/SmartActivity';
 import { useDeferredValue, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Download, Eye, Pencil, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -79,6 +80,7 @@ export function TransactionList({
           action={<AddButton onClick={() => setEdit(true)}>Add transaction</AddButton>}
         />
       )}
+      {!scopedAccountId && <SmartActivity />}
       <section className="panel">
         {scopedAccountId && (
           <SectionTitle

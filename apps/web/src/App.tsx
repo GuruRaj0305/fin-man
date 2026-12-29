@@ -43,6 +43,8 @@ import { AdminUsers } from './pages/AdminUsers';
 import { Connections } from './pages/Connections';
 import { PersonalLoans, PersonalLoanDetail } from './pages/PersonalLoans';
 import { CurrencyContext } from './currency';
+import { CompanionSync } from './smart/Companion';
+import { bindPhone, native } from './smart/companion';
 
 type Workspace = {
   user: User;
@@ -111,6 +113,9 @@ export function App() {
       window.removeEventListener('session-expired', expired);
     };
   }, [qc]);
+  useEffect(() => {
+    if (auth.data && !auth.data.authenticated) bindPhone('');
+  }, [auth.data]);
   const {
     needRefresh: [refresh, setRefresh],
     updateServiceWorker,
@@ -163,6 +168,15 @@ export function App() {
         <Auth status={auth.data} />
       )}
     </>
+  );
+}
+function SmartSiteNotice() {
+  if (import.meta.env.VITE_FOLIO_SMART_SITE !== '1') return null;
+  return (
+    <div className="smart-site-notice">
+      <strong>Folio Smart</strong>
+      <span>Changes here also affect your records on fin.gururajhr.in.</span>
+    </div>
   );
 }
 function Brand({ compact = false }: { compact?: boolean }) {
@@ -255,6 +269,7 @@ function Auth({ status }: { status: AuthStatus }) {
           <Brand />
         </div>
         <form className="auth-form" onSubmit={submit}>
+          <SmartSiteNotice />
           <div className="eyebrow">{creating ? 'YOUR NEXT CHAPTER' : 'WELCOME BACK'}</div>
           <h2>
             {setup
@@ -661,6 +676,7 @@ function WorkspaceApp({
           </div>
         </header>
         <main className="main-content">
+          <SmartSiteNotice />
           {snapshot.isPending || overview.isPending || current.isPending ? (
             <Loading />
           ) : snapshot.isError || overview.isError || current.isError ? (
@@ -686,6 +702,7 @@ function WorkspaceApp({
                   setTheme,
                 }}
               >
+                {native && <CompanionSync />}
                 <Routes>
                   <Route path="/" element={<Dashboard />} />
                   <Route path="/transactions" element={<Transactions />} />

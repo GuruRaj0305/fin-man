@@ -1,3 +1,11 @@
+import {
+  approvalInput,
+  approvedDraftIds,
+  checkWorkspace,
+  movementGuard,
+  capturedBody,
+  checkCapture,
+} from './activity';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { z, ZodError, type ZodTypeAny } from 'zod';
 import {
@@ -573,8 +581,9 @@ export function createApp(env: Env) {
   app.post(`${prefix}/loans/:id/collections`, async (req, res) => {
     const userId = res.locals.user.id,
       id = parseId(req),
-      b = collectionInput.parse(req.body);
-    const data = await loadData(env.DB, userId),
+      data = await loadData(env.DB, userId),
+      capture = capturedBody(req.body, userId, data),
+      b = collectionInput.parse(capture.body),
       detail = loanDetails(data, id, res.locals.today);
     assert(
       detail.coverage && !detail.loan.archived,
@@ -590,7 +599,9 @@ export function createApp(env: Env) {
       assert(b.amount <= detail.coverage.in_hand, 'Return only money held for this loan');
     else if (!detail.outstanding)
       assert(b.amount <= detail.coverage.covered, 'Collect only the remaining shortfall');
+    checkCapture(data, capture, b, b.kind === 'received' ? 'emi_collection' : 'emi_return');
     const collection = record({ ...b, loan_id: id }) as LoanCollection;
+    if (capture.id) collection.id = capture.id;
     validateDataset({ ...data, loan_collections: [...data.loan_collections, collection] });
     // Check both histories in the write so two simultaneous returns cannot
     // spend the same advance, even if their reads saw identical balances.
@@ -655,9 +666,11 @@ export function createApp(env: Env) {
   });
   app.post(`${prefix}/loans/:id/payments`, async (req, res) => {
     const id = parseId(req),
-      b = paymentInput.parse(req.body),
       data = await loadData(env.DB, res.locals.user.id),
+      capture = capturedBody(req.body, res.locals.user.id, data),
+      b = paymentInput.parse(capture.body),
       detail = loanDetails(data, id);
+    checkCapture(data, capture, b, 'expense');
     validateExpenseDate({ type: 'expense', date: b.date }, res.locals.today);
     const source = data.accounts.find((a) => a.id === b.account_id);
     assert(
@@ -702,6 +715,7 @@ export function createApp(env: Env) {
         note: `${b.kind === 'prepayment' ? 'Prepayment' : 'EMI'} · ${detail.loan.name}`,
       }),
     );
+    if (capture.id) tx.id = capture.id;
     const payment = record({
       loan_id: id,
       transaction_id: tx.id,
@@ -754,13 +768,36 @@ export function createApp(env: Env) {
     });
     app.post(`${prefix}/${path}/:id/${suffix}`, async (req, res) => {
       const id = parseId(req),
-        body = schema.parse(req.body),
-        data = await loadData(env.DB, res.locals.user.id);
+        data = await loadData(env.DB, res.locals.user.id),
+        capture = capturedBody(req.body, res.locals.user.id, data),
+        body = schema.parse(capture.body);
       assert(
         data[parentTable].some((r) => r.id === id),
         'Parent record not found',
       );
       const row = record({ ...body, [parentKey]: id });
+      if (capture.id) {
+        assert(
+          table === 'investment_entries' &&
+            'kind' in body &&
+            body.kind === 'buy' &&
+            body.date <= res.locals.today,
+          'Choose a completed investment purchase',
+        );
+        assert(
+          capture.distinct ||
+            !data.investment_entries.some(
+              (e) =>
+                e.holding_id === id &&
+                e.date === body.date &&
+                e.kind === 'buy' &&
+                'amount' in body &&
+                e.amount === body.amount,
+            ),
+          'Review this possible duplicate investment first.',
+        );
+        row.id = capture.id;
+      }
       validateDataset({ ...data, [table]: [...data[table], row] } as Dataset);
       await insert(env.DB, res.locals.user.id, table, row).run();
       return res.status(201).json(row);
@@ -1048,6 +1085,38 @@ export function createApp(env: Env) {
     statements.push(...bulkInsert(env.DB, res.locals.user.id, eventTable, eventRows));
     if (statements.length) await env.DB.batch(statements);
     return res.json({ ok: true, records: tables.reduce((n, t) => n + data[t].length, 0) });
+  });
+  app.post(`${prefix}/activity/approve`, async (req, res) => {
+    const userId = res.locals.user.id;
+    const approval = approvalInput.parse(req.body);
+    const data = await loadData(env.DB, userId);
+    checkWorkspace(approval, userId, data);
+    const guard = movementGuard(data);
+    const existingIds = approvedDraftIds(data);
+    const setup: D1PreparedStatement[] = [];
+    const rows = approval.items.map(({ id, transaction, distinct }): Transaction => {
+      assert(!distinct || approval.items.length === 1, 'Review a possible duplicate individually');
+      const row = { ...transaction, id: 'smart_' + id, created_at: now() };
+      assert(
+        approval.items.length === 1 || row.type === 'income' || row.type === 'expense',
+        'Review transfers and refunds individually',
+      );
+      assert(!existingIds.has(row.id), 'This draft was already approved.');
+      existingIds.add(row.id);
+      assert(row.date <= res.locals.today, 'Only approve completed transactions');
+      setup.push(...prepareCash(data, 'transactions', row, userId, res.locals.today));
+      assert(
+        data.accounts.find((a) => a.id === row.account_id)?.currency === data.currency,
+        'Choose an account in the workspace currency',
+      );
+      guard(row, distinct);
+      validateTransaction(row, data);
+      return row;
+    });
+    validateDataset({ ...data, transactions: [...data.transactions, ...rows] });
+    validateCardDates(data.accounts, rows, res.locals.today);
+    await env.DB.batch([...setup, ...writeRows(env.DB, userId, 'transactions', rows)]);
+    return res.status(201).json({ records: rows.length });
   });
   app.post(`${prefix}/import/csv`, async (req, res) => {
     const b = z

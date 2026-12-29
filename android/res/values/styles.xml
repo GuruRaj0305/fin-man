@@ -1,0 +1,8 @@
+<resources>
+  <style name="Folio" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">#f5f6f2</item>
+    <item name="android:colorAccent">#235646</item>
+    <item name="android:statusBarColor">#173e35</item>
+    <item name="android:navigationBarColor">#173e35</item>
+  </style>
+</resources>

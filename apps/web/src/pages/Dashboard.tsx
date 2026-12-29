@@ -17,6 +17,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useWorkspace, MonthPicker } from '../App';
+import { PhoneOverview } from '../smart/Companion';
+import { native } from '../smart/companion';
 import { displayDate, percent } from '../lib';
 import { PageHeading, Money, Empty, Progress, SectionTitle } from '../components/ui';
 import { CashFlowChart, ExpenseChart, WealthChart, InvestmentChart } from '../components/charts';
@@ -43,6 +45,7 @@ export function Dashboard() {
           </div>
         }
       />
+      {native && <PhoneOverview />}
       <div className="overview-grid">
         <section className="net-worth-card">
           <div className="net-worth-top">

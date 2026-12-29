@@ -1,6 +1,6 @@
 # Folio · Personal finance
 
-A personal finance tracker with private user workspaces and an administrator user monitor, for desktop Linux and Android Chrome. React 18, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Recharts, and a PWA shell; Express 5 on Cloudflare Workers with plain SQL and D1. Email/password registration is supported. There are no analytics, advertising, live prices, paid dependencies, or third-party runtime scripts.
+A personal finance tracker with private user workspaces and an administrator user monitor, for desktop Linux and Android Chrome. React 18, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Recharts, and a PWA shell with Express 5 on Cloudflare Workers and D1. Email/password registration is supported. There are no analytics, advertising, live prices, paid dependencies, or remotely hosted third-party scripts.
 
 **The app was built and verified locally, then deployed to Cloudflare with explicit owner authorization. Setup and test scripts remain local-only. See the production deployment record below.**
 
@@ -59,6 +59,40 @@ The administrator sees **Admin monitor** in the sidebar (or the mobile **More** 
 On screens up to 760 px wide, new accounts, cards, loans, payments, investments, budgets, goals and cash losses open in a sheet like Quick Add. Tap a suggested amount or a choice to advance, or use the keypad and **Continue**. For example, when you choose **Flexible** for a cash wallet, Folio skips the opening balance. When only one account qualifies for a payment, check its name on the review screen.
 
 Use **Back** to revisit earlier steps or tap a pencil on the review screen to change a value. Nothing is recorded until you confirm. **Full form** carries your draft into the standard layout. For transactions, this switch is on the amount screen. Closing the sheet discards the draft. Desktop forms and existing record edits keep their standard layout.
+
+## Smart Activity
+
+Open **Quick Add → Smart Add** or go to **Activity**. Paste a completed payment message, type a sentence like “Paid ₹350 to Swiggy from HDFC yesterday”, or choose a PNG, JPEG or WebP screenshot up to 10 MB. English text recognition runs in your browser. The first scan downloads the reader and language files from Folio. Correct any misread text and tap **Review payment**. Check the suggested details, including the date, then approve or leave the draft in Activity.
+
+On supported Android Chrome installations, sign in and choose Folio from the system share sheet to send a message, image or CSV to the same review flow. Open the installed app with its latest update first. Shared content expires after two minutes or when the service worker stops. The browser app has no background access to SMS, notifications or bank accounts. The optional Android companion can process selected payment notifications with your permission.
+
+**Import statement** accepts a comma-separated bank or card CSV up to 2 MB and 500 rows. Check the account and detected columns. Use day/month/year or ISO dates and either debit and credit columns, a signed amount, or an amount with a transaction type. Use the workspace currency. No currency conversion takes place.
+
+- **Ready** lists recognized expenses and income. Inspect the list and confirm before recording them together. Other items stay pending. The server validates the entire batch before saving it.
+- **Review** includes uncertain matches, screenshots, transfers, card refunds, loan payments, collections and investment purchases. ATM withdrawals can transfer money to a flexible wallet. Check the interest split on an EMI. Shared collections still require the shared loan confirmation. Investment purchases update the holding only and leave bank balances unchanged.
+- **Duplicates** flags the same date, amount, account and direction in the inbox or saved ledger, including either side of a transfer. Ignore a repeated payment or explicitly confirm a separate payment of the same amount. Different posting dates can prevent a match.
+
+Manual approvals and explicitly enabled automatic rules can change financial records. Folio processes the source locally and stores extracted drafts and learned matches in this browser for the current user and currency. Review the extracted note before approval and never paste a PIN or OTP. **Smart Activity settings** lets you turn off learning or forget saved matches. Existing records can still inform suggestions. Clearing site data removes local drafts and learned matches. These are outside JSON backups. The separate CSV importer in Settings retains its original behavior.
+
+### Folio Smart on Android
+
+Install [Folio Smart for Android 9 or later](https://smfin.gururajhr.in/folio-smart.apk) from the Smart site. Open the app, sign in to your existing account and go to **Activity → Set up payment alerts → Choose trusted apps**. Select the payment apps you actually use and grant Android notification access only if you are comfortable with that permission. Android may restrict this permission for sideloaded apps. You can still use Smart Add without it.
+
+- Android grants broad notification access. The companion filters by your chosen app packages before reading text. It recognizes English INR alerts with a clear incoming or outgoing amount. It skips group summaries, security messages, requests, failed payments and ambiguous amounts. Some apps hide or omit payment details. Check statements for gaps.
+- The native queue uses Android Keystore encryption. Original notification text stays out of the database and network requests. Extracted drafts move into this app’s local browser storage when you open Folio. App data and browser drafts are separate. No SMS permission is requested.
+- Review the first payment. For an eligible bank or savings payment with an identifiable merchant and account ending, tick **Automatically record** before approving to save a rule. It applies only to the same app, direction, merchant and last four digits, up to the amount approved. Special payments such as transfers, refunds and EMIs still require review.
+- Matching payments use the signed-in Smart session and the same server validation as manual approvals. Android schedules uploads when connected. Rejected or duplicate payments return to review. The dashboard counts recent automatic entries and drafts. Activity shows possible discrepancies against the latest available balance when supplied. A bank hold, missing alert or a later entry can also cause a difference.
+- Open **Payment alerts** to remove a rule or pause capture. Revoke notification access in Android settings to stop the system listener. **Automatically recorded → Undo** asks before deleting a live transaction. Sign-out pauses capture. Install the latest signed APK over the existing app to upgrade without clearing local settings.
+
+### Smart branch deployment
+
+Pushes to `smart` run [the Smart workflow](.github/workflows/smart.yml). It builds the Smart website, runs tests against disposable databases, compiles the Android app and tests an installation with a disposable signing key on an emulator. Only the latest verified revision can publish. The deploy job signs the tested APK, verifies the destination, updates the private `folio-finance-smart-api` Worker and publishes the website and APK to the `folio-finance-smart` Pages project. Read-only smoke checks compare the served website and APK with the release files. The `main` workflow is separate.
+
+**Both sites use the live `folio-finance` D1 database.** Sign in separately with the same account. Approvals, edits, deletions and imports affect both sites. The Smart workflow never runs migrations, resets or seeds against D1. Coordinate any future schema changes with the live release before deploying dependent code. The Smart Worker has its own session secret and origin. Review outstanding drafts before retiring the subdomain.
+
+The GitHub environment `smart` allows only the `smart` branch. Keep `FOLIO_KEYSTORE_BASE64` and `FOLIO_KEY_PASSWORD` in its secrets and maintain a private backup of the signing key. Cloudflare uses the existing repository token and account ID. Never commit signing material. The APK version code uses the workflow run number. The signing certificate SHA-256 fingerprint is `7b57f84194a5b1acd48ef4cabd88571e4af6d87494990add9679fd56ba671603`.
+
+For local verification, run `VITE_FOLIO_SMART_SITE=1 npm run test:e2e` and `bash android/build.sh` with JDK 17, Android SDK platform 35 and build-tools 35.0.0. Set `ANDROID_HOME` to the SDK. The unsigned package goes to `.local/folio-unsigned.apk`. The verification job never receives deployment credentials.
 
 ## Flexible cash
 

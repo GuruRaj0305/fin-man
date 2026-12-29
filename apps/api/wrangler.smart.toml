@@ -1,0 +1,17 @@
+name = "folio-finance-smart-api"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+send_metrics = false
+
+# Same live records as fin.gururajhr.in. This release never runs migrations.
+[[d1_databases]]
+binding = "DB"
+database_name = "folio-finance"
+database_id = "f16c77c7-bd64-479d-8f4d-109afbf727c8"
+
+[vars]
+APP_ORIGIN = "https://smfin.gururajhr.in"
+ENVIRONMENT = "production"

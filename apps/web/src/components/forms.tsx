@@ -1,3 +1,4 @@
+import { SmartActions } from '../smart/Capture';
 import {
   EntryDialog,
   MoneyStep,
@@ -532,39 +533,50 @@ export function TransactionDialog({
           value: categoryId,
           onChange: setCategoryId,
         };
+  const go = useNavigate();
   const typePicker = (
-    <div className="segmented transaction-types">
-      {(['expense', 'income', 'transfer', 'refund'] as const)
-        .filter((t) => t !== 'refund' || type === 'refund' || active.some((a) => a.card))
-        .map((t) => (
-          <button
-            key={t}
-            type="button"
-            aria-pressed={type === t}
-            className={type === t ? 'active' : ''}
-            onClick={() => {
-              if (t === type) return;
-              setType(t);
-              const previous = active.find((a) => a.id === accountId);
-              if (t === 'refund' && !previous?.card)
-                setAccountId(active.find((a) => a.card)?.id ?? '');
-              if (previous?.card && (t === 'income' || t === 'transfer')) {
-                setAccountId(active.find(cardPaymentSource)?.id ?? '');
-                if (t === 'transfer') setToAccountId(previous.id);
-              }
-              setCategoryId(
-                existing?.type === t
-                  ? (existing.category_id ?? '')
-                  : (data.categories.find(
-                      (c) => !c.archived && c.type === (t === 'refund' ? 'expense' : t),
-                    )?.id ?? ''),
-              );
-            }}
-          >
-            {t}
-          </button>
-        ))}
-    </div>
+    <>
+      {!existing && !defaultAccountId && (
+        <SmartActions
+          open={(capture) => {
+            onClose();
+            go('/transactions?capture=' + capture);
+          }}
+        />
+      )}
+      <div className="segmented transaction-types">
+        {(['expense', 'income', 'transfer', 'refund'] as const)
+          .filter((t) => t !== 'refund' || type === 'refund' || active.some((a) => a.card))
+          .map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={type === t}
+              className={type === t ? 'active' : ''}
+              onClick={() => {
+                if (t === type) return;
+                setType(t);
+                const previous = active.find((a) => a.id === accountId);
+                if (t === 'refund' && !previous?.card)
+                  setAccountId(active.find((a) => a.card)?.id ?? '');
+                if (previous?.card && (t === 'income' || t === 'transfer')) {
+                  setAccountId(active.find(cardPaymentSource)?.id ?? '');
+                  if (t === 'transfer') setToAccountId(previous.id);
+                }
+                setCategoryId(
+                  existing?.type === t
+                    ? (existing.category_id ?? '')
+                    : (data.categories.find(
+                        (c) => !c.archived && c.type === (t === 'refund' ? 'expense' : t),
+                      )?.id ?? ''),
+                );
+              }}
+            >
+              {t}
+            </button>
+          ))}
+      </div>
+    </>
   );
   const hint = (
     <>

@@ -1,0 +1,142 @@
+name: Smart website and Android
+
+on:
+  push:
+    branches: [smart]
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  WRANGLER_LOG_SANITIZE: 'true'
+
+jobs:
+  web:
+    name: Verify Smart website and API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: smart-web-checks
+      cancel-in-progress: true
+    env:
+      VITE_FOLIO_SMART_SITE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run typecheck
+      - run: node scripts/worker.mjs deploy --config wrangler.smart.toml --dry-run
+      - run: npx --no-install playwright install --with-deps chromium
+      # Playwright builds the website and serves those same files in preview.
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smart-web
+          path: apps/web/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: Build and test Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: smart-android-checks
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash android/build.sh
+      - name: Install and launch on a disposable Android emulator
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash android/check-emulator.sh
+      - name: Stage the tested unsigned package
+        run: cp .local/folio-unsigned.apk "$RUNNER_TEMP/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smart-android
+          path: ${{ runner.temp }}/folio-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    name: Publish smfin.gururajhr.in
+    needs: [web, android]
+    if: github.repository == 'GuruRaj0305/fin-man' && github.ref == 'refs/heads/smart' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: smart
+      url: https://smfin.gururajhr.in
+    concurrency:
+      group: deploy-folio-smart
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smart-web
+          path: .local/smart-pages/dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smart-android
+          path: .local/
+      - name: Sign and verify the Android release
+        env:
+          FOLIO_KEYSTORE_BASE64: ${{ secrets.FOLIO_KEYSTORE_BASE64 }}
+          FOLIO_KEY_PASSWORD: ${{ secrets.FOLIO_KEY_PASSWORD }}
+        run: |
+          umask 077
+          export FOLIO_KEYSTORE="$RUNNER_TEMP/folio-smart.p12"
+          trap 'rm -f "$FOLIO_KEYSTORE"' EXIT
+          printf '%s' "$FOLIO_KEYSTORE_BASE64" | base64 --decode > "$FOLIO_KEYSTORE"
+          unset FOLIO_KEYSTORE_BASE64
+          bash android/sign.sh
+          cp .local/folio-smart.apk .local/smart-pages/dist/
+      - name: Check destination and skip superseded pushes
+        id: release
+        run: |
+          cp -R apps/web/functions .local/smart-pages/
+          cp apps/web/wrangler.smart.toml .local/smart-pages/wrangler.toml
+          node scripts/check-smart.mjs
+          git fetch --no-tags --depth=1 origin smart
+          if [ "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipped because a newer smart commit exists." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy Smart Worker and Pages without database changes
+        if: steps.release.outputs.current == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_LOG_PATH: ${{ runner.temp }}/wrangler-smart.log
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || exit 1
+          node scripts/worker.mjs deploy --config wrangler.smart.toml --name folio-finance-smart-api
+          cd .local/smart-pages
+          node ../../node_modules/wrangler/bin/wrangler.js pages deploy dist \
+            --project-name=folio-finance-smart --branch=smart --commit-hash="$GITHUB_SHA"
+      - name: Verify the deployed website, API and exact signed APK
+        if: steps.release.outputs.current == 'true'
+        run: |
+          node scripts/smoke-production.mjs --smart
+          echo "Published $GITHUB_SHA to https://smfin.gururajhr.in" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Download Folio Smart 1.0.$GITHUB_RUN_NUMBER](https://smfin.gururajhr.in/folio-smart.apk)" >> "$GITHUB_STEP_SUMMARY"
