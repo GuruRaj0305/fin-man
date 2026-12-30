@@ -218,7 +218,8 @@ export function ReviewPayment({
   const targetLabel = name(targets, related);
   const destinationLabel = name(destinations, draft.destination);
   const questions: Partial<Record<Step, string>> = {
-    amounts: 'Which amount was paid?',
+    amounts:
+      initial.amounts?.length === 1 ? 'Is this the amount you paid?' : 'Which amount was paid?',
     amount: 'Payment amount',
     kind: 'What kind of payment is this?',
     date: 'When was this payment?',
@@ -483,6 +484,9 @@ export function ReviewPayment({
         )}
         {step === 'amounts' && (
           <>
+            {initial.amounts?.length === 1 && (
+              <p className="hint">We couldn’t verify the amount in both places on the receipt.</p>
+            )}
             <section className="quick-accounts">
               {initial.amounts?.map((amount) => (
                 <button

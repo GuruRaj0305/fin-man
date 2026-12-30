@@ -58,7 +58,8 @@ export function Capture({
   const { data, current, user } = useWorkspace();
   const [csv, setCSV] = useState<Statement>();
   const [text, setText] = useState('');
-  const [screenshot, setScreenshot] = useState<'review' | 'correct'>();
+  const [screenshot, setScreenshot] = useState<'review' | 'confirmAmount' | 'correct'>();
+  const reviewing = screenshot === 'review' || screenshot === 'confirmAmount';
   const [account, setAccount] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -96,11 +97,11 @@ export function Capture({
           const { scan } = await import('./image');
           const result = await scan(file, job.signal, setStatus);
           if (job.signal.aborted) return;
-          if (!result)
+          if (!result.text)
             throw new Error('No payment text found. Crop the image or type the details.');
-          setText(result.slice(0, 12000));
+          setText(result.text.slice(0, 12000));
           setFilename(file.name);
-          setScreenshot('review');
+          setScreenshot(result.confirmAmount ? 'confirmAmount' : 'review');
         }
       } catch (e) {
         if (!job.signal.aborted)
@@ -145,12 +146,14 @@ export function Capture({
   }, [share, user.id, load]);
   // Submit once the scan is in state, using the dialog's normal pending and error handling.
   useEffect(() => {
-    if (screenshot === 'review' && !status) fileInput.current?.form?.requestSubmit();
-  }, [screenshot, status]);
+    if (reviewing && !status) fileInput.current?.form?.requestSubmit();
+  }, [reviewing, status]);
 
   function readPayment() {
     try {
-      return parsePayment(text, today(), data.currency);
+      const payment = parsePayment(text, today(), data.currency);
+      if (screenshot === 'confirmAmount') payment.amounts ??= [payment.amount];
+      return payment;
     } catch (error) {
       // Let the user correct the recognized text only if parsing failed.
       if (screenshot) setScreenshot('correct');
@@ -192,7 +195,7 @@ export function Capture({
         );
       }}
     >
-      {!importing && !status && screenshot !== 'review' && (
+      {!importing && !status && !reviewing && (
         <Field label="Payment message or sentence">
           <textarea
             rows={4}

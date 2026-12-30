@@ -154,6 +154,8 @@ function paymentParty(text: string, side: Payment['direction']) {
   for (const m of text.matchAll(prefix)) {
     const candidate = text
       .slice(m.index! + m[0].length)
+      // Sparse OCR sometimes emits the right-aligned total before the name.
+      .replace(/^₹[ \t]*[\d,.]+[ \t]*\r?\n\s*/, '')
       .replace(/^[A-Z]{1,2}\s*\n\s*(?=[A-Z][a-z])/, '')
       .split(
         /[\n\r|,;:!?₹@/()]|\s(?:via|using|for|on|by|to|from|at|inr|rs\.?|upi|bank account|a\/c|account|card|ref(?:erence)?|transaction|utr|rrn|txn|paid|sent|debited|credited|payment|completed|successful|cashback|avl|balance|xx+\d*|\d+(?:\.\d+)?)\b/i,
@@ -178,7 +180,7 @@ function debitAmount(body: string, paidTo: string) {
   if (!debit) return;
   // Sparse OCR can emit the amount before or after the account, and
   // may read the bank logo as punctuation next to the mask.
-  const account = String.raw`(?:[^\w\s]{1,4}[ \t]*)?XX\d[\da-z]{0,2}\d\b`;
+  const account = String.raw`(?:[a-z]{2,16}\s+)?(?:[^\w\s]{1,4}[ \t]*)?XX\d[\da-z]{0,2}\d\b`;
   const value =
     new RegExp(String.raw`^${account}\s+(${number})(?!\w|[.,]\d)`, 'i').exec(debit) ??
     new RegExp(String.raw`^(${number})[ \t]*\r?\n\s*${account}`, 'i').exec(debit);
@@ -240,7 +242,9 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   const plain = Array.from(
     withoutIds.matchAll(new RegExp('(?<![\\w.,])(' + number + ')(?!\\w|[.,]\\d)', 'g')),
   ).filter((m) => m[1].length <= 14);
-  if (receipt && !amounts.length && !plain.length) {
+  // Even if the payee row has a number, check the masked debit row.
+  // Keep conflicting unmarked totals for an explicit choice.
+  if (receipt && !amounts.length) {
     const debit = debitAmount(body, section);
     if (debit) plain.push(debit);
   }

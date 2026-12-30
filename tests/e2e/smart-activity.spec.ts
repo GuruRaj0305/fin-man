@@ -429,3 +429,45 @@ test('a dark payment receipt skips the amount step and uses a unique saved endin
   await expect(summary).toContainText('Everyday · ••0067');
   expect((await snapshot()).transactions).toHaveLength(0);
 });
+
+test('checks both receipt totals and keeps the rupee sign out of the digits', async ({ page }) => {
+  const { dialog, panel, click, snapshot, approve, api } = await workspace(page, 242);
+  await api('/accounts', { name: 'Savings', type: 'savings', account_last_four: '3456' });
+  await page.goto('/transactions');
+  // Synthetic receipts use fixed pixels. The full-page reader sees "33" on
+  // both rows of rupee-3.png, including the currency symbol as a digit.
+  async function scan(name: string) {
+    await panel.getByRole('button', { name: 'Smart Add', exact: true }).tap();
+    await dialog.getByLabel('Choose payment screenshot').setInputFiles({
+      name,
+      mimeType: 'image/png',
+      buffer: readFileSync(new URL('./fixtures/' + name, import.meta.url)),
+    });
+  }
+  await scan('unmarked-33.png');
+  await expect(dialog).toContainText('Is this the amount you paid?');
+  await expect(dialog.getByRole('button', { name: 'Approve payment' })).toHaveCount(0);
+  await click('₹33.00');
+  const summary = dialog.locator('.smart-preview');
+  await expect(summary).toContainText('₹33.00');
+  await click('Close dialog');
+
+  await scan('conflicting-totals.png');
+  await expect(dialog).toContainText('Which amount was paid?');
+  await expect(dialog.getByRole('button', { name: '₹3.00', exact: true })).toBeVisible();
+  await click('₹33.00');
+  await expect(summary).toContainText('₹33.00');
+  await click('Close dialog');
+
+  await scan('rupee-3.png');
+  await expect(summary).toContainText('₹3.00');
+  await expect(summary).toContainText('30 Dec 2025');
+  await expect(summary).toContainText('City Bus');
+  await expect(summary).toContainText('Savings · ••3456');
+  await expect(dialog.locator('.payment-reference')).toContainText('123456789012');
+  expect((await snapshot()).transactions).toHaveLength(0);
+  await approve();
+  expect((await snapshot()).transactions).toMatchObject([
+    { amount: 300, note: 'City Bus', date: '2025-12-30', payment_reference: '123456789012' },
+  ]);
+});

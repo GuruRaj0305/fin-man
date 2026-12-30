@@ -387,6 +387,41 @@ UPI Ref No : 123456789012`;
   );
 });
 
+it('compares the payee and debit totals without trimming genuine leading digits', () => {
+  const receipt = (paid: string, debit: string) => `Transaction Successful
+09:31 pm on 30 Dec 2025
+Paid to
+${paid}
+BUSQR@fakeupi
+Transfer Details
+Message
+Payment for 26I30q000111ABC
+PhonePe Transaction ID
+T11223344556677889900
+Debited from
+${debit}
+UPI Ref No : 123456789012`;
+  expect(message(receipt('₹3\nCity Bus', 'slice\nXXXX3456\n₹3'))).toMatchObject({
+    amount: 300,
+    amounts: undefined,
+    party: 'City Bus',
+    mask: '3456',
+    date: '2025-12-30',
+    reference: '123456789012',
+  });
+  expect(message(receipt('City Bus\n33', 'slice XXXX3456 33'))).toMatchObject({
+    amount: 3300,
+    amounts: undefined,
+  });
+  expect(message(receipt('City Bus\n33', 'slice\nXXXX3456\n3')).amounts).toEqual([3300, 300]);
+  expect(message(receipt('City Bus\n3', '33\nbase XXXX3456')).amounts).toEqual([300, 3300]);
+  expect(message(receipt('City Bus\n₹3', 'slice XXXX3456 ₹33')).amounts).toEqual([300, 3300]);
+  expect(message(receipt('City Bus\n₹1,250.50', 'slice XXXX3456 ₹1250.50'))).toMatchObject({
+    amount: 125050,
+    amounts: undefined,
+  });
+});
+
 it('uses saved bank and card endings without guessing on collisions or contradicting an explicit ending', () => {
   const db = data();
   db.accounts[0].account_last_four = '0067';
