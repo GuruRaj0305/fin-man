@@ -58,11 +58,12 @@ export function Capture({
   const { data, current, user } = useWorkspace();
   const [csv, setCSV] = useState<Statement>();
   const [text, setText] = useState('');
-  const [image, setImage] = useState(false);
+  const [screenshot, setScreenshot] = useState<'review' | 'correct'>();
   const [account, setAccount] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [filename, setFilename] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController>();
   const accounts = activeAccounts(data);
   const statementAccounts = accounts.filter((a) => a.type !== 'cash');
@@ -75,7 +76,7 @@ export function Capture({
       setError('');
       setCSV(undefined);
       setText('');
-      setImage(false);
+      setScreenshot(undefined);
       setFilename('');
       try {
         if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file smaller than 10 MB.');
@@ -98,8 +99,8 @@ export function Capture({
           if (!result)
             throw new Error('No payment text found. Crop the image or type the details.');
           setText(result.slice(0, 12000));
-          setImage(true);
           setFilename(file.name);
+          setScreenshot('review');
         }
       } catch (e) {
         if (!job.signal.aborted)
@@ -142,6 +143,21 @@ export function Capture({
       controller.current?.abort();
     };
   }, [share, user.id, load]);
+  // Submit once the scan is in state, using the dialog's normal pending and error handling.
+  useEffect(() => {
+    if (screenshot === 'review' && !status) fileInput.current?.form?.requestSubmit();
+  }, [screenshot, status]);
+
+  function readPayment() {
+    try {
+      return parsePayment(text, today(), data.currency);
+    } catch (error) {
+      // Let the user correct the recognized text only if parsing failed.
+      if (screenshot) setScreenshot('correct');
+      throw error;
+    }
+  }
+
   const importing = statement || !!csv;
   const missingMapping =
     csv &&
@@ -163,13 +179,11 @@ export function Capture({
         setError('');
         if (csv && !account && csv.indices.account < 0)
           throw new Error('Choose the account for this statement.');
-        const payments = csv
-          ? statementPayments(csv, data.currency)
-          : [parsePayment(text, today(), data.currency)];
+        const payments = csv ? statementPayments(csv, data.currency) : [readPayment()];
         await add(
           suggestPayments(
             payments,
-            csv ? 'statement' : image ? 'screenshot' : 'text',
+            csv ? 'statement' : screenshot ? 'screenshot' : 'text',
             data,
             current.loans,
             memory,
@@ -178,7 +192,7 @@ export function Capture({
         );
       }}
     >
-      {!importing && (
+      {!importing && !status && screenshot !== 'review' && (
         <Field label="Payment message or sentence">
           <textarea
             rows={4}
@@ -194,7 +208,6 @@ export function Capture({
               setText(e.target.value);
               setError('');
             }}
-            disabled={!!status}
             placeholder="Paid ₹350 to Swiggy from HDFC yesterday"
           />
         </Field>
@@ -206,6 +219,7 @@ export function Capture({
         </span>
         <Upload size={17} />
         <input
+          ref={fileInput}
           type="file"
           aria-label={importing ? 'Choose CSV statement' : 'Choose payment screenshot'}
           disabled={!!status}
@@ -226,9 +240,6 @@ export function Capture({
         <p role="alert" className="form-error">
           {error}
         </p>
-      )}
-      {image && (
-        <p className="hint">Check the text above. Correct any misread numbers before continuing.</p>
       )}
       {importing && (
         <p className="hint">

@@ -5,7 +5,8 @@ export async function scan(file: File, signal: AbortSignal, onProgress: (label: 
     throw new Error('Choose a PNG, JPEG or WebP screenshot.');
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
-  const scale = Math.min(2, 1800 / bitmap.width, 3000 / bitmap.height);
+  // Excessive enlargement of phone receipts can turn ₹ into a digit and distort account masks.
+  const scale = Math.min(2, 1440 / bitmap.width, 3000 / bitmap.height);
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
   const ctx = canvas.getContext('2d')!;

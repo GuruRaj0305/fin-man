@@ -112,7 +112,9 @@ const amountBefore = new RegExp(
   '(?:' + token + '|\\b(?:paid|spent|sent|received|debited|credited|amount))' + '\\s*$',
   'i',
 );
-const maskedNumber = /(?:\b\d{4,8}[\s-]*)?(?:[x*•●×][ \t-]*){2,24}\s*(\d{2,4})\b/gi;
+// Strip the issuer prefix even if OCR inserted a letter in the ending.
+// readEnding only accepts digits, so a damaged ending cannot match a saved account.
+const maskedNumber = /(?:\b\d{4,8}[\s-]*)?(?:[x*•●×][ \t-]*){2,24}\s*(\d[\da-z]{0,2}\d)\b/gi;
 function normalizeMasks(raw: string) {
   return raw.replace(maskedNumber, (whole: string, ending: string, offset: number) => {
     const prefix = whole.match(/^\d+/)?.[0];
@@ -170,6 +172,23 @@ function paymentParty(text: string, side: Payment['direction']) {
     return candidate;
   }
 }
+
+function debitAmount(body: string, paidTo: string) {
+  const debit = body.split(/\bdebited from\b\s*[:-]?\s*/i, 2)[1];
+  if (!debit) return;
+  // Sparse OCR can emit the amount before or after the account, and
+  // may read the bank logo as punctuation next to the mask.
+  const account = String.raw`(?:[^\w\s]{1,4}[ \t]*)?XX\d[\da-z]{0,2}\d\b`;
+  const value =
+    new RegExp(String.raw`^${account}\s+(${number})(?!\w|[.,]\d)`, 'i').exec(debit) ??
+    new RegExp(String.raw`^(${number})[ \t]*\r?\n\s*${account}`, 'i').exec(debit);
+  if (!value || /^\d{10,}$/.test(value[1])) return;
+  // PhonePe can show the same ₹ twice, read as X on the payee row and
+  // an extra digit on the debit row. Require the remaining digits to agree.
+  const paid = new RegExp(String.raw`^[ \t]*X(${number})[ \t]*\r?$`, 'im').exec(paidTo);
+  return paid && paid[1] === value[1].slice(1) ? paid : value;
+}
+
 export function parsePayment(input: string, today: string, currency: string): Payment {
   if (input.length > 12000) throw new Error('Paste one payment at a time.');
   checkMessage(input);
@@ -221,13 +240,8 @@ export function parsePayment(input: string, today: string, currency: string): Pa
   const plain = Array.from(
     withoutIds.matchAll(new RegExp('(?<![\\w.,])(' + number + ')(?!\\w|[.,]\\d)', 'g')),
   ).filter((m) => m[1].length <= 14);
-  // If the scanner lost the payee row, the debit line may still show
-  // the value immediately after the mask. Never use the issuer prefix.
   if (receipt && !amounts.length && !plain.length) {
-    const debit = new RegExp(
-      String.raw`\bdebited from\s*[:-]?\s*XX\d{2,4}\s+(${number})(?!\w|[.,]\d)`,
-      'i',
-    ).exec(body);
+    const debit = debitAmount(body, section);
     if (debit) plain.push(debit);
   }
   const matches = amounts.length ? amounts : plain;

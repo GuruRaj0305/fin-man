@@ -345,6 +345,48 @@ Powered by`;
   );
 });
 
+it('recovers a PhonePe total when OCR misreads the rupee sign and reorders the debit row', () => {
+  const receipt = (total: string, debit: string) => `Transaction Successful
+08:09 pm on 29 Dec 2025
+Paid to
+Sample Merchant
+${total}
+BHARATPE
+.9DUMMY123456@fakeupi
+Banking Name : Not Received
+Transfer Details
+PhonePe Transaction ID
+T11223344556677889900
+Debited from
+${debit}
+UPI Ref No : 123456789012`;
+  const payment = message(receipt('X75', '75\n\n=) 432101XXXXXXXX67'));
+  expect(payment).toMatchObject({
+    amount: 7500,
+    amounts: undefined,
+    mask: '67',
+    party: 'Sample Merchant',
+    direction: 'out',
+    date: '2025-12-29',
+    reference: '123456789012',
+  });
+  expect(message(receipt('X75', '375\n@ 432101 XXXXXXXX6E7'))).toMatchObject({
+    amount: 7500,
+    amounts: undefined,
+    mask: '',
+  });
+  expect(message(receipt('', '75\n\n=) 432101 XXXXXXXX6E7')).amount).toBe(7500);
+  expect(message(receipt('', '@ 432101XXXXXXXX67\n1,250.50')).amount).toBe(125050);
+  expect(message(receipt('X1234', '75\n@ 432101XXXXXXXX67')).amount).toBe(7500);
+  expect(() => message(receipt('X1234', '123456789012\n@ 432101XXXXXXXX67'))).toThrow(
+    /No payment amount/,
+  );
+  expect(() => message(receipt('', '432101 XXXXXXXX6E7'))).toThrow(/No payment amount/);
+  expect(() => message('Debited from 432101 XXXXXXXX6E7 UPI Ref No 123456789012')).toThrow(
+    /No payment amount/,
+  );
+});
+
 it('uses saved bank and card endings without guessing on collisions or contradicting an explicit ending', () => {
   const db = data();
   db.accounts[0].account_last_four = '0067';

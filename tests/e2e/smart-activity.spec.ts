@@ -122,7 +122,39 @@ test('bank CSV separates ready rows from ambiguous payments and detects repeated
   await expect(panel.getByRole('button', { name: /Duplicates/ })).toContainText('5');
   expect((await snapshot()).transactions).toHaveLength(3);
 });
-test('recognizes a screenshot locally and receives a payment through the installed app share target', async ({
+async function paymentImage(page: Page, message: string) {
+  const image = await page.evaluate((line) => {
+    const c = document.createElement('canvas');
+    c.width = 960;
+    c.height = 360;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = 'black';
+    ctx.font = '52px Arial';
+    ctx.fillText(line, 52, 120);
+    ctx.fillText('Payment successful', 52, 230);
+    return c.toDataURL().split(',')[1];
+  }, message);
+  return { name: 'payment.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
+}
+test('a screenshot missing an amount can be corrected before review', async ({ page }) => {
+  const { dialog, panel, click, snapshot } = await workspace(page, 241);
+  await page.goto('/transactions');
+  await panel.getByRole('button', { name: 'Smart Add' }).tap();
+  await dialog
+    .getByLabel('Choose payment screenshot')
+    .setInputFiles(await paymentImage(page, 'Paid to Uber'));
+  await expect(dialog.getByRole('alert')).toContainText('No payment amount found');
+  const message = dialog.getByLabel('Payment message or sentence');
+  await expect(message).toHaveValue(/Uber/);
+  await message.fill('Paid INR 250 to Uber');
+  await click('Review payment');
+  await expect(dialog.locator('.smart-preview')).toContainText('₹250.00');
+  await expect(dialog.locator('.smart-label')).toContainText('Screenshot');
+  expect((await snapshot()).transactions).toHaveLength(0);
+});
+test('automatically reviews a screenshot locally and receives text through the installed app share target', async ({
   page,
 }) => {
   const { dialog, panel, click, snapshot } = await workspace(page, 234);
@@ -143,28 +175,14 @@ test('recognizes a screenshot locally and receives a payment through the install
   });
   await page.goto('/transactions');
   await panel.getByRole('button', { name: 'Smart Add' }).tap();
-  const image = await page.evaluate(() => {
-    const c = document.createElement('canvas');
-    c.width = 960;
-    c.height = 360;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = 'black';
-    ctx.font = '52px Arial';
-    ctx.fillText('Paid INR 250.00 to Uber', 52, 120);
-    ctx.fillText('Payment successful', 52, 230);
-    return c.toDataURL().split(',')[1];
-  });
-  await dialog.getByLabel('Choose payment screenshot').setInputFiles({
-    name: 'payment.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(image, 'base64'),
-  });
-  await expect(dialog.getByLabel('Payment message or sentence')).toHaveValue(/250\.00/);
-  await click('Review payment');
+  await dialog
+    .getByLabel('Choose payment screenshot')
+    .setInputFiles(await paymentImage(page, 'Paid INR 250.00 to Uber'));
   await expect(dialog.locator('.smart-preview')).toContainText('₹250.00');
+  await expect(dialog.locator('.smart-label')).toContainText('Screenshot');
   await click('Close dialog');
+  await expect(dialog).toBeHidden();
+  await expect(panel.locator('.smart-open')).toHaveCount(1);
   await expect(panel).toContainText('Transport');
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
@@ -391,8 +409,6 @@ test('a dark payment receipt skips the amount step and uses a unique saved endin
     mimeType: 'image/png',
     buffer: readFileSync(receipt),
   });
-  await expect(dialog.getByLabel('Payment message or sentence')).toHaveValue(/Debited from/i);
-  await click('Review payment');
   const summary = dialog.locator('.smart-preview');
   await expect(summary).toContainText('₹75.00');
   await expect(summary).toContainText('Everyday · ••0067');
