@@ -384,44 +384,12 @@ test('a dark payment receipt skips the amount step and uses a unique saved endin
   expect((await snapshot()).accounts[0].account_last_four).toBe('0067');
   await page.goto('/transactions');
   await panel.getByRole('button', { name: 'Smart Add', exact: true }).tap();
-  const sample = await page.evaluate(() => {
-    const c = document.createElement('canvas');
-    c.width = 1080;
-    c.height = 1573;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#0a0a0a';
-    ctx.fillRect(0, 0, 1080, 1573);
-    ctx.fillStyle = '#191919';
-    ctx.fillRect(21, 168, 1038, 1174);
-    function line(t: string, x: number, y: number, size = 34, bold = false) {
-      ctx.fillStyle = '#f4f4f4';
-      ctx.font = (bold ? 'bold ' : '') + size + 'px Arial';
-      ctx.fillText(t, x, y);
-    }
-    line('Transaction Successful', 190, 69, 48);
-    line('08:09 pm on 25 Dec 2025', 190, 114, 34);
-    line('Paid to', 63, 242, 46, true);
-    line('Sample Cafe', 210, 350, 48);
-    line('₹75', 935, 350, 48, true);
-    line('BHARATPE', 210, 410, 40);
-    line('.9DUMMY123456@fakeupi', 210, 460, 40);
-    line('Banking Name   :  Not Received', 63, 587);
-    line('Transfer Details', 170, 732, 42);
-    line('Message', 63, 820);
-    line('Pay to BharatPe Merchant', 63, 882, 40);
-    line('PhonePe Transaction ID', 63, 968);
-    line('T11223344556677889900', 63, 1030, 40);
-    line('Debited from', 63, 1117);
-    line('432101XXXXXXXX67', 210, 1201, 48);
-    line('₹75', 938, 1201, 48);
-    line('UPI Ref No : 123456789012', 210, 1290, 45);
-    line('Powered by', 443, 1459);
-    return c.toDataURL().split(',')[1];
-  });
+  // Keep OCR input identical across browsers and CI runners with different system fonts.
+  const receipt = new URL('./fixtures/dark-payment-receipt.png', import.meta.url);
   await dialog.getByLabel('Choose payment screenshot').setInputFiles({
-    name: 'test-receipt.png',
+    name: 'dark-payment-receipt.png',
     mimeType: 'image/png',
-    buffer: Buffer.from(sample, 'base64'),
+    buffer: readFileSync(receipt),
   });
   await expect(dialog.getByLabel('Payment message or sentence')).toHaveValue(/Debited from/i);
   await click('Review payment');
