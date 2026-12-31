@@ -4,6 +4,7 @@ import { Field, Dialog } from '../components/ui';
 import { useWorkspace } from '../App';
 import { today } from '../lib';
 import { activeAccounts, suggestPayments, type Draft, type Memory } from './suggest';
+import type { ScreenshotReader } from './reader';
 import { parsePayment, readStatement, statementPayments, type Statement } from './parse';
 
 type Payload = { file?: File; text?: string };
@@ -43,12 +44,14 @@ const fields = {
 };
 
 export function Capture({
+  reader,
   statement,
   share,
   memory,
   add,
   onClose,
 }: {
+  reader: ScreenshotReader;
   statement: boolean;
   share?: string;
   memory: Memory;
@@ -69,6 +72,12 @@ export function Capture({
   const accounts = activeAccounts(data);
   const statementAccounts = accounts.filter((a) => a.type !== 'cash');
   const defaultStatement = statementAccounts.length === 1 ? statementAccounts[0].id : '';
+  useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
+      .connection;
+    if (!statement && !share && !connection?.saveData) reader.warm();
+  }, [reader, statement, share]);
+
   const load = useCallback(
     async (file: File) => {
       controller.current?.abort();
@@ -94,8 +103,7 @@ export function Capture({
         } else {
           if (statement) throw new Error('Choose a CSV statement.');
           setStatus('Opening image…');
-          const { scan } = await import('./image');
-          const result = await scan(file, job.signal, setStatus);
+          const result = await reader.scan(file, job.signal, setStatus);
           if (job.signal.aborted) return;
           if (!result.text)
             throw new Error('No payment text found. Crop the image or type the details.');
@@ -114,7 +122,7 @@ export function Capture({
         if (!job.signal.aborted) setStatus('');
       }
     },
-    [defaultStatement, statement],
+    [defaultStatement, statement, reader],
   );
   const start = useRef<Promise<Payload>>();
   // The worker hands over the payload once, even with Strict Mode effect replays.

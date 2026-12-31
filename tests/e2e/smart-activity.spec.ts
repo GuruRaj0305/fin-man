@@ -434,10 +434,16 @@ test('checks both receipt totals and keeps the rupee sign out of the digits', as
   const { dialog, panel, click, snapshot, approve, api } = await workspace(page, 242);
   await api('/accounts', { name: 'Savings', type: 'savings', account_last_four: '3456' });
   await page.goto('/transactions');
+  let readers = 0;
+  page.on('worker', (worker) => {
+    if (worker.url().endsWith('/ocr/worker.min.js')) readers++;
+  });
   // Synthetic receipts use fixed pixels. The full-page reader sees "33" on
   // both rows of rupee-3.png, including the currency symbol as a digit.
   async function scan(name: string) {
     await panel.getByRole('button', { name: 'Smart Add', exact: true }).tap();
+    // Start loading before a file is selected. No extra worker on reopen.
+    await expect.poll(() => readers).toBe(1);
     await dialog.getByLabel('Choose payment screenshot').setInputFiles({
       name,
       mimeType: 'image/png',
@@ -461,6 +467,7 @@ test('checks both receipt totals and keeps the rupee sign out of the digits', as
 
   await scan('rupee-3.png');
   await expect(summary).toContainText('₹3.00');
+  expect(readers).toBe(1);
   await expect(summary).toContainText('30 Dec 2025');
   await expect(summary).toContainText('City Bus');
   await expect(summary).toContainText('Savings · ••3456');

@@ -30,6 +30,8 @@ for (const path of [
   '_routes.json',
   'receive-payment.js',
   'ocr/worker.min.js',
+  'ocr/tesseract-core-lstm.wasm.js',
+  'ocr/tesseract-core-simd-lstm.wasm.js',
   'ocr/eng.traineddata.gz',
   'folio-smart.apk',
 ])

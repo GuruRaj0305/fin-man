@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Check,
@@ -14,6 +14,7 @@ import { useWorkspace } from '../App';
 import { displayDate, today } from '../lib';
 import { Dialog, Money } from '../components/ui';
 import { Capture, SmartActions } from './Capture';
+import { ScreenshotReader } from './reader';
 import { useInbox } from './inbox';
 import { CompanionPanel } from './Companion';
 import { ReviewPayment } from './PaymentReview';
@@ -67,6 +68,8 @@ function Summary({ row }: { row: Review }) {
 
 export function SmartActivity() {
   const { data } = useWorkspace();
+  const [reader] = useState(() => new ScreenshotReader());
+  useEffect(() => () => reader.close(), [reader]);
   const [params, setParams] = useSearchParams();
   const mode = params.get('capture');
   const share = params.get('share') ?? undefined;
@@ -251,6 +254,7 @@ export function SmartActivity() {
       )}
       {!dialog && (mode === 'text' || mode === 'statement' || share) && (
         <Capture
+          reader={reader}
           statement={mode === 'statement'}
           share={share}
           memory={inbox.memory}

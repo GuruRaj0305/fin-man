@@ -191,6 +191,31 @@ function debitAmount(body: string, paidTo: string) {
   return paid && paid[1] === value[1].slice(1) ? paid : value;
 }
 
+// Contrast changes can obscure small print. Retry the original pixels before
+// falling back to today's date, guessing an account or losing a reference.
+export function needsOriginalReceipt(text: string, confidence: number) {
+  try {
+    checkMessage(text);
+  } catch {
+    // Keep any security or payment-status warning for parsePayment to report.
+    return false;
+  }
+  const payee = text.match(
+    /\bpaid to\b[\s\S]+?(?=\bbanking name|\btransfer details|\bdebited from)/i,
+  )?.[0];
+  return (
+    confidence < 80 ||
+    !/\b(?:transaction|payment) successful\b/i.test(text) ||
+    !payee ||
+    !/\d/.test(payee) ||
+    !/\bdebited from\b/i.test(text) ||
+    !readDate(text) ||
+    !paymentParty(payee, 'out') ||
+    !accountEnding(text) ||
+    !referenceOf(text)
+  );
+}
+
 export function parsePayment(input: string, today: string, currency: string): Payment {
   if (input.length > 12000) throw new Error('Paste one payment at a time.');
   checkMessage(input);
