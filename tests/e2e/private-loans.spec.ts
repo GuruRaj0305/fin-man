@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import type { Account, AuthStatus } from '@folio/shared';
 
-test.use({ timezoneId: 'Asia/Kolkata' });
+const timezoneId = 'Asia/Kolkata';
+const timezoneHeaders = { 'X-Finance-Timezone': timezoneId };
+test.use({ timezoneId });
 for (const width of [1440, 390]) {
   test(`private loans work without contacts or accounts and keep cash accurate at ${width}px`, async ({
     page,
@@ -12,7 +14,7 @@ for (const width of [1440, 390]) {
       const result = await page.request.post(`/api/v1${path}`, {
         headers: {
           'X-Finance-Client': 'web',
-          'X-Finance-Timezone': 'Asia/Kolkata',
+          ...timezoneHeaders,
           'CF-Connecting-IP': width === 1440 ? '192.0.2.171' : '192.0.2.172',
         },
         data,
@@ -133,9 +135,12 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     snapshot = await (await page.request.get('/api/v1/snapshot')).json();
     expect(snapshot.private_loans).toHaveLength(2);
-    const activity = await (await page.request.get('/api/v1/social/activity')).json();
+    const activity = await (
+      await page.request.get('/api/v1/social/activity', { headers: timezoneHeaders })
+    ).json();
     const overviewResponse = await page.request.get(
       `/api/v1/overview?month=${activity.today.slice(0, 7)}&today=${activity.today}`,
+      { headers: timezoneHeaders },
     );
     expect(overviewResponse.ok(), await overviewResponse.text()).toBe(true);
     const overview = await overviewResponse.json();

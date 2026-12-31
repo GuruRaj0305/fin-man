@@ -7,17 +7,22 @@ import {
   type Dataset,
 } from '@folio/shared';
 
+const timezoneId = 'Asia/Kolkata';
 test.use({
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
-  timezoneId: 'Asia/Kolkata',
+  timezoneId,
 });
 
 async function workspace(page: Page) {
   const post = async <T>(path: string, data: unknown): Promise<T> => {
     const response = await page.request.post('/api/v1' + path, {
-      headers: { 'X-Finance-Client': 'web', 'CF-Connecting-IP': '192.0.2.171' },
+      headers: {
+        'X-Finance-Client': 'web',
+        'X-Finance-Timezone': timezoneId,
+        'CF-Connecting-IP': '192.0.2.171',
+      },
       data,
     });
     expect(response.ok(), await response.text()).toBe(true);
@@ -137,7 +142,7 @@ test('small screens skip a sole account, filter transfer destinations and use ca
   await expect(button('Cash')).toBeVisible();
   expect((await snapshot()).accounts).toHaveLength(0);
   const bank = await post<Account>('/accounts', { name: 'Savings', type: 'savings' });
-  const today = localDate(new Date(), 'Asia/Kolkata');
+  const today = localDate(new Date(), timezoneId);
   const card = await post<Account>('/accounts', {
     name: 'Daily',
     type: 'credit_card',
