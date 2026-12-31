@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, FileSpreadsheet, Sparkles, Upload, ShieldCheck } from 'lucide-react';
+import {
+  Camera,
+  FileSpreadsheet,
+  Sparkles,
+  Upload,
+  ShieldCheck,
+  ReceiptText,
+  Scan,
+} from 'lucide-react';
 import { Field, Dialog } from '../components/ui';
 import { useWorkspace } from '../App';
 import { today } from '../lib';
 import { activeAccounts, suggestPayments, type Draft, type Memory } from './suggest';
-import type { ScreenshotReader } from './reader';
+import type { ScreenshotReader, ScanStatus } from './reader';
 import { parsePayment, readStatement, statementPayments, type Statement } from './parse';
 
 type Payload = { file?: File; text?: string };
@@ -43,6 +51,25 @@ const fields = {
   reference: 'Transaction ID',
 };
 
+function ScanProgress({ status }: { status: ScanStatus }) {
+  return (
+    <div className="smart-scan">
+      <div className="smart-scan-icon" aria-hidden="true">
+        <Scan size={92} strokeWidth={1} />
+        <ReceiptText size={46} strokeWidth={1.5} />
+      </div>
+      <div role="status">{status.label}</div>
+      <div className="smart-scan-meter">
+        <progress aria-label="Scan progress" max={100} value={status.percent} />
+        {status.percent !== undefined && <span aria-hidden="true">{status.percent}%</span>}
+      </div>
+      <p>
+        <ShieldCheck size={16} aria-hidden="true" /> Processed on this device
+      </p>
+    </div>
+  );
+}
+
 export function Capture({
   reader,
   statement,
@@ -64,7 +91,7 @@ export function Capture({
   const [screenshot, setScreenshot] = useState<'review' | 'confirmAmount' | 'correct'>();
   const reviewing = screenshot === 'review' || screenshot === 'confirmAmount';
   const [account, setAccount] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<ScanStatus>();
   const [error, setError] = useState('');
   const [filename, setFilename] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -92,7 +119,7 @@ export function Capture({
         if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file smaller than 10 MB.');
         if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {
           if (file.size > 2 * 1024 * 1024) throw new Error('Choose a CSV smaller than 2 MB.');
-          setStatus('Reading statement…');
+          setStatus({ label: 'Reading statement…' });
           const raw = await file.text();
           if (job.signal.aborted) return;
           const parsed = readStatement(raw);
@@ -102,10 +129,10 @@ export function Capture({
             setAccount((current) => current || defaultStatement);
         } else {
           if (statement) throw new Error('Choose a CSV statement.');
-          setStatus('Opening image…');
+          setStatus({ label: 'Opening image…' });
           const result = await reader.scan(file, job.signal, setStatus);
           if (job.signal.aborted) return;
-          if (!result.text)
+          if (!result.text.trim())
             throw new Error('No payment text found. Crop the image or type the details.');
           setText(result.text.slice(0, 12000));
           setFilename(file.name);
@@ -119,7 +146,7 @@ export function Capture({
               : (e as Error).message,
           );
       } finally {
-        if (!job.signal.aborted) setStatus('');
+        if (!job.signal.aborted) setStatus(undefined);
       }
     },
     [defaultStatement, statement, reader],
@@ -129,21 +156,21 @@ export function Capture({
   useEffect(() => {
     let active = true;
     if (share) {
-      setStatus('Opening shared payment…');
+      setStatus({ label: 'Opening shared payment…' });
       start.current ??= receiveShare(share, user.id);
       start.current
         .then((value) => {
           if (!active) return;
           if (value.file) void load(value.file);
           else {
-            setStatus('');
+            setStatus(undefined);
             setText(value.text ?? '');
           }
         })
         .catch((e) => {
           if (active) {
             setError(e.message);
-            setStatus('');
+            setStatus(undefined);
           }
         });
     }
@@ -154,19 +181,17 @@ export function Capture({
   }, [share, user.id, load]);
   // Submit once the scan is in state, using the dialog's normal pending and error handling.
   useEffect(() => {
-    if (reviewing && !status) fileInput.current?.form?.requestSubmit();
+    if (!reviewing || status) return;
+    if (navigator.onLine) fileInput.current?.form?.requestSubmit();
+    else setScreenshot('correct');
   }, [reviewing, status]);
 
+  const processing = status ?? (reviewing ? { label: 'Preparing review…' } : undefined);
   function readPayment() {
-    try {
-      const payment = parsePayment(text, today(), data.currency);
-      if (screenshot === 'confirmAmount') payment.amounts ??= [payment.amount];
-      return payment;
-    } catch (error) {
-      // Let the user correct the recognized text only if parsing failed.
-      if (screenshot) setScreenshot('correct');
-      throw error;
-    }
+    const payment = parsePayment(text, today(), data.currency);
+    if (screenshot === 'confirmAmount' && !payment.amounts)
+      payment.warning ??= 'Check the amount against your receipt.';
+    return payment;
   }
 
   const importing = statement || !!csv;
@@ -176,7 +201,7 @@ export function Capture({
       (csv.indices.amount < 0 && csv.indices.debit < 0 && csv.indices.credit < 0));
   return (
     <Dialog
-      className="smart-dialog"
+      className={processing ? 'smart-dialog smart-processing' : 'smart-dialog'}
       title={importing ? 'Import statement' : 'Smart Add'}
       submit={
         csv
@@ -190,20 +215,26 @@ export function Capture({
         setError('');
         if (csv && !account && csv.indices.account < 0)
           throw new Error('Choose the account for this statement.');
-        const payments = csv ? statementPayments(csv, data.currency) : [readPayment()];
-        await add(
-          suggestPayments(
-            payments,
-            csv ? 'statement' : screenshot ? 'screenshot' : 'text',
-            data,
-            current.loans,
-            memory,
-            account,
-          ),
-        );
+        try {
+          const payments = csv ? statementPayments(csv, data.currency) : [readPayment()];
+          await add(
+            suggestPayments(
+              payments,
+              csv ? 'statement' : screenshot ? 'screenshot' : 'text',
+              data,
+              current.loans,
+              memory,
+              account,
+            ),
+          );
+        } catch (error) {
+          if (screenshot) setScreenshot('correct');
+          throw error;
+        }
       }}
     >
-      {!importing && !status && !reviewing && (
+      {processing && <ScanProgress status={processing} />}
+      {!importing && !processing && (
         <Field label="Payment message or sentence">
           <textarea
             rows={4}
@@ -242,17 +273,12 @@ export function Capture({
           }}
         />
       </label>
-      {status && (
-        <p role="status" className="hint">
-          {status}
-        </p>
-      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
         </p>
       )}
-      {importing && (
+      {importing && !processing && (
         <p className="hint">
           Use a bank or card CSV with up to 500 payments. Dates use day/month/year or YYYY-MM-DD.
           Amounts are in {data.currency}.
@@ -285,7 +311,7 @@ export function Capture({
           </div>
         </details>
       )}
-      {importing && (
+      {importing && !processing && (
         <Field label="Statement account">
           <select value={account} onChange={(e) => setAccount(e.target.value)}>
             <option value="">
@@ -299,10 +325,12 @@ export function Capture({
           </select>
         </Field>
       )}
-      <p className="smart-privacy">
-        <ShieldCheck size={17} /> Files and messages are read on this device. Only approved entries
-        are sent to Folio. Never paste a PIN or OTP.
-      </p>
+      {!processing && (
+        <p className="smart-privacy">
+          <ShieldCheck size={17} /> Files and messages are read on this device. Only approved
+          entries are sent to Folio. Never paste a PIN or OTP.
+        </p>
+      )}
     </Dialog>
   );
 }

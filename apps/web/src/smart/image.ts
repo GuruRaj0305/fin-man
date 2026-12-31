@@ -1,8 +1,7 @@
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
 import { needsOriginalReceipt } from './parse';
 import { readReceipt } from './receipt';
-
-type Progress = (label: string) => void;
+import type { Progress } from './reader';
 
 export function openWorker(report: Progress) {
   // Tesseract 6 reports some language-load failures only via errorHandler.
@@ -17,7 +16,7 @@ export function openWorker(report: Progress) {
       errorHandler: reject,
       logger: ({ status, progress }) => {
         if (status === 'recognizing text')
-          report('Reading screenshot · ' + Math.round(progress * 100) + '%');
+          report({ label: 'Reading screenshot…', percent: Math.round(progress * 100) });
       },
     }).then(resolve, reject);
   });
@@ -79,7 +78,7 @@ async function recognize(
   signal.throwIfAborted();
   const { data } = await worker.recognize(input, {}, { text: true, blocks: true });
   signal.throwIfAborted();
-  report('Checking payment details…');
+  report({ label: 'Checking payment details…' });
   const result = await readReceipt(ctx, data, worker, signal);
   return { result, confidence: data.confidence };
 }

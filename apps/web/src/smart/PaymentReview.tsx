@@ -218,8 +218,7 @@ export function ReviewPayment({
   const targetLabel = name(targets, related);
   const destinationLabel = name(destinations, draft.destination);
   const questions: Partial<Record<Step, string>> = {
-    amounts:
-      initial.amounts?.length === 1 ? 'Is this the amount you paid?' : 'Which amount was paid?',
+    amounts: 'Which amount was paid?',
     amount: 'Payment amount',
     kind: 'What kind of payment is this?',
     date: 'When was this payment?',
@@ -241,7 +240,9 @@ export function ReviewPayment({
     edit: 'Edit details',
   };
   let needed: Step = 'review';
-  if (draft.amounts?.length) needed = 'amounts';
+  // Older saved screenshot drafts can still contain a single amount choice.
+  const chooseAmount = (draft.amounts?.length ?? 0) > 1;
+  if (chooseAmount) needed = 'amounts';
   else if (draft.checkKind) needed = 'kind';
   else if (!dateSchema.safeParse(draft.date).success || draft.date > today()) needed = 'date';
   else if (!investment && !accountLabel) needed = 'account';
@@ -324,7 +325,7 @@ export function ReviewPayment({
     setRoute(
       route.includes('edit')
         ? []
-        : step === 'reference' && route.at(-1) === 'review'
+        : (step === 'reference' || step === 'amount') && route.at(-1) === 'review'
           ? route.slice(0, -1)
           : [...route, step],
     );
@@ -367,7 +368,7 @@ export function ReviewPayment({
       ? [accountLabel, destinationLabel].filter(Boolean).join(' → ')
       : [accountLabel, normal ? categoryLabel : targetLabel].filter(Boolean).join(' · ');
   const remaining =
-    Number(!!draft.amounts?.length) +
+    Number(chooseAmount) +
     Number(!!draft.checkKind) +
     Number(!investment && !accountLabel) +
     Number(normal && !categoryLabel) +
@@ -392,24 +393,23 @@ export function ReviewPayment({
             ? destinations
             : Object.entries(kinds).map(([value, label]) => ({ value, label }));
   const summary = (
-    <button
-      type="button"
-      className="smart-preview"
-      onClick={() => visit('edit')}
-      aria-label="Edit details"
-    >
+    <div className="smart-preview">
       <span>
         {kinds[kind]} · {draft.date ? displayDate(draft.date) : 'Check date'}
       </span>
-      <strong>
-        <Money value={draft.amount} />
-      </strong>
+      <button type="button" className="smart-edit-amount" onClick={() => visit('amount')}>
+        <span className="sr-only">Edit amount </span>
+        <strong>
+          <Money value={draft.amount} />
+        </strong>
+        <Pencil size={16} aria-hidden="true" />
+      </button>
       {draft.note && !investment && kind !== 'emi' && <b>{draft.note}</b>}
       {!!accountTitle && <span>{accountTitle}</span>}
-      <span>
-        <Pencil size={14} /> Edit details
-      </span>
-    </button>
+      <button type="button" className="smart-edit-details" onClick={() => visit('edit')}>
+        Edit details
+      </button>
+    </div>
   );
   return (
     <Dialog
@@ -484,9 +484,6 @@ export function ReviewPayment({
         )}
         {step === 'amounts' && (
           <>
-            {initial.amounts?.length === 1 && (
-              <p className="hint">We couldn’t verify the amount in both places on the receipt.</p>
-            )}
             <section className="quick-accounts">
               {initial.amounts?.map((amount) => (
                 <button

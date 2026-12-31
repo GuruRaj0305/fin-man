@@ -241,6 +241,115 @@ dialog .smart-actions button {
   height: 18px;
   accent-color: var(--green);
 }
+.smart-processing .smart-upload,
+.smart-processing .dialog-actions,
+.smart-processing .form-error {
+  display: none;
+}
+.smart-scan {
+  min-height: min(380px, calc(90dvh - 132px));
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  text-align: center;
+}
+.smart-scan-icon {
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--green);
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+}
+.smart-scan-icon svg,
+.smart-scan-icon::after {
+  grid-area: 1 / 1;
+}
+@media (max-height: 420px) {
+  .smart-scan {
+    gap: 8px;
+  }
+  .smart-scan-icon {
+    width: 96px;
+    height: 96px;
+    margin-bottom: 0;
+  }
+}
+.smart-scan [role='status'] {
+  font-size: 19px;
+  font-weight: 600;
+}
+.smart-scan-meter,
+.smart-scan p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.smart-scan p svg {
+  color: var(--green);
+}
+.smart-scan-meter {
+  width: min(100%, 256px);
+  height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.smart-scan-meter progress {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 7px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--line);
+}
+.smart-scan-meter progress::-webkit-progress-bar {
+  background: transparent;
+}
+.smart-scan-meter progress::-webkit-progress-value {
+  background: var(--green);
+  border-radius: 8px;
+}
+.smart-scan-meter progress::-moz-progress-bar {
+  background: var(--green);
+}
+.smart-scan-meter progress:indeterminate {
+  background: linear-gradient(var(--green), var(--green)) center / 35% 100% no-repeat var(--line);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .smart-scan-icon::after {
+    content: '';
+    width: 80px;
+    height: 2px;
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+    animation: smart-sweep 1.4s ease-in-out infinite alternate;
+  }
+  .smart-scan-meter progress:indeterminate {
+    animation: smart-wait 1.1s ease-in-out infinite alternate;
+  }
+}
+@keyframes smart-sweep {
+  from {
+    transform: translateY(-28px);
+  }
+  to {
+    transform: translateY(28px);
+  }
+}
+@keyframes smart-wait {
+  from {
+    background-position: left;
+  }
+  to {
+    background-position: right;
+  }
+}
 .smart-upload {
   position: relative;
   padding: 16px;
@@ -447,17 +556,35 @@ dialog .smart-actions button {
   font-weight: 600;
   font-size: 16px;
 }
-.smart-preview span:first-child {
+.smart-preview > span:first-child {
   color: var(--muted);
   font-size: 13px;
 }
-.smart-preview span:last-child {
+.smart-edit-amount,
+.smart-edit-details {
   color: var(--green);
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 0 10px;
+}
+.smart-edit-amount {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 10px;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.smart-edit-amount svg {
+  flex: none;
+}
+.smart-edit-details {
   font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.smart-edit-amount:hover,
+.smart-edit-details:hover {
+  background: var(--card);
 }
 
 .phone-overview,

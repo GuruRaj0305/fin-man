@@ -138,6 +138,60 @@ async function paymentImage(page: Page, message: string) {
   }, message);
   return { name: 'payment.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
 }
+test('the scan fills Smart Add and can be cancelled while the reader loads', async ({ page }) => {
+  const { dialog, panel, click, snapshot } = await workspace(page, 243);
+  // Hold the first worker request so the loading state is deterministic on fast devices.
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.context().route(
+    '**/ocr/worker.min.js',
+    async (route) => {
+      await ready;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto('/transactions');
+  const open = panel.getByRole('button', { name: 'Smart Add', exact: true });
+  const upload = dialog.getByLabel('Choose payment screenshot');
+  const file = new URL('./fixtures/dark-payment-receipt.png', import.meta.url);
+  await open.tap();
+  await upload.setInputFiles({
+    name: 'receipt.png',
+    mimeType: 'image/png',
+    buffer: readFileSync(file),
+  });
+  try {
+    await expect(dialog.getByRole('progressbar', { name: 'Scan progress' })).toBeVisible();
+    await expect(dialog.getByRole('status')).toHaveText('Preparing the reader…');
+    await expect(dialog.getByLabel('Payment message or sentence')).toBeHidden();
+    await expect(upload).toBeHidden();
+    await expect(dialog.getByRole('button', { name: 'Review payment' })).toBeHidden();
+    await dialog.screenshot({ path: '.local/qa/smart-scan.png', animations: 'disabled' });
+    await page.setViewportSize({ width: 640, height: 320 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await expect(dialog.getByText('Processed on this device')).toBeInViewport({ ratio: 1 });
+    await dialog.screenshot({ path: '.local/qa/smart-scan-landscape.png' });
+    await click('Close dialog');
+    await expect(dialog).toBeHidden();
+  } finally {
+    release();
+  }
+  await open.tap();
+  await expect(upload).toBeVisible();
+  await upload.setInputFiles({
+    name: 'unreadable.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('invalid'),
+  });
+  await expect(dialog.getByRole('alert')).toContainText('Could not read the image');
+  await expect(dialog.getByLabel('Payment message or sentence')).toBeVisible();
+  await expect(upload).toBeVisible();
+  expect((await snapshot()).transactions).toHaveLength(0);
+});
+
 test('a screenshot missing an amount can be corrected before review', async ({ page }) => {
   const { dialog, panel, click, snapshot } = await workspace(page, 241);
   await page.goto('/transactions');
@@ -451,11 +505,18 @@ test('checks both receipt totals and keeps the rupee sign out of the digits', as
     });
   }
   await scan('unmarked-33.png');
-  await expect(dialog).toContainText('Is this the amount you paid?');
-  await expect(dialog.getByRole('button', { name: 'Approve payment' })).toHaveCount(0);
-  await click('₹33.00');
   const summary = dialog.locator('.smart-preview');
-  await expect(summary).toContainText('₹33.00');
+  const amount = summary.getByRole('button', { name: /Edit amount/ });
+  await expect(amount).toContainText('₹33.00');
+  await expect(dialog).toContainText('Check the amount against your receipt.');
+  await expect(dialog.getByRole('button', { name: 'Approve payment' })).toBeEnabled();
+  await dialog.screenshot({ path: '.local/qa/smart-scan-review.png' });
+  await amount.tap();
+  await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('33.00');
+  await click('3');
+  await click('8');
+  await click('Continue');
+  await expect(amount).toContainText('₹38.00');
   await click('Close dialog');
 
   await scan('conflicting-totals.png');

@@ -1,5 +1,6 @@
 // One reader per Smart Activity screen. Keep the engine warm between dialogs.
-type Progress = (label: string) => void;
+export type ScanStatus = { label: string; percent?: number };
+export type Progress = (status: ScanStatus) => void;
 async function start(report: Progress) {
   const { openWorker, scan } = await import('./image');
   return { worker: await openWorker(report), scan };
@@ -12,7 +13,7 @@ export class ScreenshotReader {
   private cancel?: () => void;
 
   private load() {
-    return (this.ready ??= start((label) => this.report?.(label)));
+    return (this.ready ??= start((status) => this.report?.(status)));
   }
 
   private releaseLater() {
@@ -46,7 +47,7 @@ export class ScreenshotReader {
     signal.throwIfAborted();
     if (this.cancel) this.close();
     clearTimeout(this.idle);
-    report('Loading the on-device reader…');
+    report({ label: 'Preparing the reader…' });
     const pending = this.load();
     this.report = report;
     // Terminating Tesseract alone leaves in-flight recognize() promises pending.
@@ -60,10 +61,10 @@ export class ScreenshotReader {
     try {
       const { worker, scan } = await Promise.race([pending, cancelled]);
       signal.throwIfAborted();
-      const checked = (label: string) => {
+      const checked: Progress = (status) => {
         // Do not restart the progress bar for each small verification crop.
         this.report = undefined;
-        report(label);
+        report(status);
       };
       const result = await Promise.race([scan(worker, file, signal, checked), cancelled]);
       this.releaseLater();
