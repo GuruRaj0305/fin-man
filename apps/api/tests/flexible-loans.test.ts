@@ -18,7 +18,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
   user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   bank = await user.data<Account>('/accounts', 'POST', {
     name: 'Main',
     type: 'bank',
@@ -88,7 +88,7 @@ it('tracks several plans from one lender independently, including a financed fee
   expect(latest.history.at(-1)?.net_worth).toBe(latest.net_worth);
   const backup = await user.data<Backup>('/export');
   const otherUser = client(db);
-  await otherUser.data('/auth/register', 'POST', memberCredentials);
+  await otherUser.signIn(memberCredentials);
   for (const mode of ['replace', 'merge']) {
     await otherUser.data('/import', 'POST', { mode, confirmation: mode.toUpperCase(), backup });
     expect(await otherUser.data('/loans/' + first.id)).toMatchObject({

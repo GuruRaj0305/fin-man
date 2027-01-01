@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import {
   personSearch,
-  PERSON_SEARCH_EMAIL_ERROR,
+  PERSON_SEARCH_MOBILE_ERROR,
   type Connection,
   type Person,
 } from '@folio/shared';
@@ -70,7 +70,7 @@ function PersonIdentity({ person }: { person: Person }) {
       </span>
       <div>
         <h3>{person.name}</h3>
-        <span className="user-email">{person.email}</span>
+        <span className="user-mobile">{person.mobile}</span>
       </div>
     </div>
   );
@@ -119,7 +119,7 @@ function ConnectionOptions({ connection }: { connection: Connection }) {
         type="button"
         className="icon-btn"
         ref={button}
-        aria-label={`More options for ${connection.person.email}`}
+        aria-label={`More options for ${connection.person.name}`}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
@@ -189,20 +189,20 @@ function ConnectButton({ person, onRequested }: { person: Person; onRequested: (
 
 export function Connections() {
   const { user } = useWorkspace(),
-    [email, setEmail] = useState(''),
+    [mobile, setMobile] = useState(''),
     [attempted, setAttempted] = useState(false),
     [submitted, setSubmitted] = useState(''),
     [filter, setFilter] = useState(''),
     [view, setView] = useState<ConnectionView | null>(null);
-  const emailInput = useRef<HTMLInputElement>(null),
+  const mobileInput = useRef<HTMLInputElement>(null),
     discovery = useRef<HTMLElement>(null),
     list = useRef<HTMLElement>(null),
-    emailErrorId = useId(),
-    emailHintId = useId(),
+    mobileErrorId = useId(),
+    mobileHintId = useId(),
     tabsId = useId(),
     panelId = useId(),
-    parsedEmail = personSearch.safeParse({ email }),
-    emailError = attempted && !parsedEmail.success ? PERSON_SEARCH_EMAIL_ERROR : '';
+    parsedMobile = personSearch.safeParse({ mobile }),
+    mobileError = attempted && !parsedMobile.success ? PERSON_SEARCH_MOBILE_ERROR : '';
   const connections = useQuery({
     queryKey: ['connections', user.id],
     queryFn: ({ signal }) => api<{ data: Connection[] }>('/connections', 'GET', undefined, signal),
@@ -210,12 +210,7 @@ export function Connections() {
   const search = useQuery({
     queryKey: ['person-search', user.id, submitted],
     queryFn: ({ signal }) =>
-      api<{ data: Person[] }>(
-        `/people/search?${new URLSearchParams({ email: submitted })}`,
-        'GET',
-        undefined,
-        signal,
-      ),
+      api<{ data: Person[] }>('/people/search', 'POST', { mobile: submitted }, signal),
     enabled: !!submitted,
     retry: false,
   });
@@ -229,7 +224,7 @@ export function Connections() {
   const active = view ?? (groups.received.length ? 'received' : 'connected'),
     selected = views.find((tab) => tab.key === active)!,
     matching = groups[active].filter((c) =>
-      `${c.person.name} ${c.person.email}`.toLowerCase().includes(filter.trim().toLowerCase()),
+      `${c.person.name} ${c.person.mobile}`.toLowerCase().includes(filter.trim().toLowerCase()),
     );
   useEffect(() => {
     // Prioritize requests on arrival, then keep background updates from changing the view.
@@ -246,7 +241,7 @@ export function Connections() {
   }
   function findFriend() {
     discovery.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    emailInput.current?.focus({ preventScroll: true });
+    mobileInput.current?.focus({ preventScroll: true });
   }
   function review(next: ConnectionView) {
     selectView(next);
@@ -345,7 +340,7 @@ export function Connections() {
   const emptyCopy = filter.trim()
     ? {
         title: 'No matching people',
-        description: 'Try a different name or email address.',
+        description: 'Try a different name or mobile number.',
         icon: Search,
       }
     : active === 'connected'
@@ -469,10 +464,10 @@ export function Connections() {
                 <input
                   type="search"
                   aria-label="Search connections"
-                  placeholder="Search by name or email"
+                  placeholder="Search by name or mobile number"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
-                  maxLength={254}
+                  maxLength={24}
                 />
                 {filter && (
                   <button
@@ -542,41 +537,42 @@ export function Connections() {
               onSubmit={(event) => {
                 event.preventDefault();
                 setAttempted(true);
-                if (!parsedEmail.success) {
+                if (!parsedMobile.success) {
                   setSubmitted('');
-                  emailInput.current?.focus();
+                  mobileInput.current?.focus();
                   return;
                 }
-                setSubmitted(parsedEmail.data.email);
-                if (parsedEmail.data.email === submitted) void search.refetch();
+                setSubmitted(parsedMobile.data.mobile);
+                if (parsedMobile.data.mobile === submitted) void search.refetch();
               }}
             >
               <div className="people-search-field">
-                <label htmlFor={`${emailHintId}-input`}>Friend’s email address</label>
-                <div className={`connection-email-input ${emailError ? 'is-invalid' : ''}`}>
+                <label htmlFor={`${mobileHintId}-input`}>Friend’s mobile number</label>
+                <div className={`connection-mobile-input ${mobileError ? 'is-invalid' : ''}`}>
                   <Search size={16} />
                   <input
-                    ref={emailInput}
-                    id={`${emailHintId}-input`}
-                    type="email"
+                    ref={mobileInput}
+                    id={`${mobileHintId}-input`}
+                    type="tel"
+                    autoComplete="off"
                     required
-                    maxLength={254}
-                    value={email}
-                    aria-invalid={emailError ? true : undefined}
-                    aria-describedby={emailError ? emailErrorId : emailHintId}
+                    maxLength={24}
+                    value={mobile}
+                    aria-invalid={mobileError ? true : undefined}
+                    aria-describedby={mobileError ? mobileErrorId : mobileHintId}
                     onChange={(event) => {
-                      setEmail(event.target.value);
+                      setMobile(event.target.value);
                       setSubmitted('');
                     }}
-                    placeholder="friend@example.com"
+                    placeholder="10-digit mobile number"
                   />
                 </div>
-                {emailError ? (
-                  <p className="form-error" role="alert" id={emailErrorId}>
-                    {emailError}
+                {mobileError ? (
+                  <p className="form-error" role="alert" id={mobileErrorId}>
+                    {mobileError}
                   </p>
                 ) : (
-                  <small id={emailHintId}>Use their full registered email address.</small>
+                  <small id={mobileHintId}>Use their full registered mobile number.</small>
                 )}
               </div>
               <button className="btn primary" disabled={search.isFetching || !navigator.onLine}>
@@ -661,7 +657,7 @@ export function Connections() {
                     <Users size={22} />
                     <strong>No matching member</strong>
                     <p>
-                      Check the email address. Your friend needs a Folio account for a shared
+                      Check the mobile number. Your friend needs a Folio account for a shared
                       record, or you can manage a loan privately.
                     </p>
                     <Link className="text-link" to="/personal-loans?new=private">
@@ -683,7 +679,7 @@ export function Connections() {
                 <span>1</span>
                 <div>
                   <strong>Find your friend</strong>
-                  <p>Send a request to their Folio email.</p>
+                  <p>Send a request to their registered mobile number.</p>
                 </div>
               </li>
               <li>

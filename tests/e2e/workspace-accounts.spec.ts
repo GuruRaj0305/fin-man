@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import type { Account, AuthStatus } from '@folio/shared';
+import type { Account } from '@folio/shared';
 
 test('account actions preserve used accounts and allow archiving, restoring and deleting unused accounts', async ({
   page,
@@ -13,12 +14,7 @@ test('account actions preserve used accounts and allow archiving, restoring and 
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Account Actions',
-    email: `accounts-${Date.now()}@example.test`,
-    password: 'local account actions password',
-  });
+  await newWorkspace(page, 'Account Actions');
   const source = await post<Account>('/accounts', { name: 'Source', type: 'bank' }),
     destination = await post<Account>('/accounts', { name: 'Destination', type: 'bank' });
   await post('/accounts', { name: 'Unused', type: 'cash' });

@@ -14,9 +14,9 @@ afterEach(async () => {
   await mf?.dispose();
 });
 
-async function workspace(credentials = ownerCredentials, setup = true) {
+async function workspace(credentials = ownerCredentials) {
   const user = client(db);
-  await user.data(setup ? '/auth/setup' : '/auth/register', 'POST', credentials);
+  await user.signIn(credentials);
   const bank = await user.data<Account>('/accounts', 'POST', { name: 'Bank', type: 'bank' });
   const input = {
     date: '2026-11-01',
@@ -47,7 +47,7 @@ it('searches saved tags, ranks matches, resolves casing on writes and isolates w
   expect((await owner.search('home', '&exclude=HOME')).data).toEqual([
     { tag: 'Home repairs', similar: false },
   ]);
-  const member = await workspace(memberCredentials, false);
+  const member = await workspace(memberCredentials);
   expect((await member.search('ban')).data).toEqual([]);
   await member.add(['Bangalore private']);
   expect((await owner.search('private')).data).toEqual([]);
@@ -134,8 +134,11 @@ it('backfills legacy tags without changing transactions and counts repeated tags
       '0003_multi_user.sql',
       '0004_workspace_currency.sql',
     ]);
-    const owner = client(legacy.db);
-    await owner.data('/auth/setup', 'POST', ownerCredentials);
+    await legacy.db
+      .prepare(
+        "INSERT INTO users(id,name,role,password_hash,created_at) VALUES(1,'Owner','admin','legacy','2026-11-01T00:00:00Z')",
+      )
+      .run();
     await legacy.db
       .prepare(
         "INSERT INTO accounts(id,name,type,opening_balance,created_at) VALUES('legacy_bank','Bank','bank',0,'2026-11-01T00:00:00Z')",
@@ -148,7 +151,13 @@ it('backfills legacy tags without changing transactions and counts repeated tags
       )
       .bind(original)
       .run();
-    await applyMigrations(legacy.db, ['0005_tag_search.sql']);
+    await applyMigrations(legacy.db, ['0005_tag_search.sql', '0015_mobile_otp.sql']);
+    await legacy.db
+      .prepare('UPDATE users SET mobile=? WHERE id=1')
+      .bind(ownerCredentials.mobile)
+      .run();
+    const owner = client(legacy.db);
+    await owner.signIn(ownerCredentials);
     expect(
       await legacy.db.prepare("SELECT tags FROM transactions WHERE id='legacy_tx'").first('tags'),
     ).toBe(original);

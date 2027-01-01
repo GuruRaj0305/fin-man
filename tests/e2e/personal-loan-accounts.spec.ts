@@ -1,3 +1,4 @@
+import { newWorkspace } from './auth';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import type { Account, AuthStatus, PersonalLoan } from '@folio/shared';
@@ -25,12 +26,7 @@ for (const width of [1440, 390]) {
       return response.json();
     }
     async function register(actor: Page, name: string) {
-      const status: AuthStatus = await (await actor.request.get('/api/v1/auth/status')).json();
-      await post(actor, status.needs_setup ? '/auth/setup' : '/auth/register', {
-        name,
-        email: `${name}-${width}-${Date.now()}@example.test`,
-        password: 'a private account picker test password',
-      });
+      await newWorkspace(actor, name);
       const auth: AuthStatus = await (await actor.request.get('/api/v1/auth/status')).json();
       return auth.user!;
     }

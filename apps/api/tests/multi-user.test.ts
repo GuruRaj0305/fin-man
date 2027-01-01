@@ -24,8 +24,8 @@ afterEach(async () => {
 async function accounts() {
   const owner = client(db),
     member = client(db);
-  await owner.data('/auth/setup', 'POST', ownerCredentials);
-  await member.data('/auth/register', 'POST', memberCredentials);
+  await owner.signIn(ownerCredentials);
+  await member.signIn(memberCredentials);
   return { owner, member };
 }
 const bankInput = { name: 'Private checking', type: 'bank', opening_balance: 100000 };
@@ -109,17 +109,21 @@ describe('multi-user accounts and administration', () => {
     ).toBe(false);
   });
 
-  it('creates a duplicate-email signup atomically under concurrent requests', async () => {
+  it('consumes a verified registration ticket only once under concurrent requests', async () => {
     const owner = client(db);
-    await owner.data('/auth/setup', 'POST', ownerCredentials);
+    await owner.signIn(ownerCredentials);
+    const guest = client(db);
+    const input = await guest.challenge(memberCredentials.mobile);
+    const result = await guest.data<{ ticket: string }>('/auth/otp/verify', 'POST', input);
+    const body = { ...memberCredentials, ticket: result.ticket };
     const results = await Promise.all([
-      client(db).request('/auth/register', 'POST', memberCredentials),
-      client(db).request('/auth/register', 'POST', memberCredentials),
+      client(db).request('/auth/register', 'POST', body),
+      client(db).request('/auth/register', 'POST', body),
     ]);
-    expect(results.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(results.map((response) => response.status).sort()).toEqual([201, 401]);
     const list = await owner.data<UserMonitor>('/admin/users');
     expect(list.total).toBe(2);
-    const member = list.data.find((user) => user.email === memberCredentials.email)!;
+    const member = list.data.find((user) => user.mobile === memberCredentials.mobile)!;
     expect(
       await db
         .prepare('SELECT COUNT(*) AS count FROM categories WHERE user_id=?')
@@ -127,14 +131,14 @@ describe('multi-user accounts and administration', () => {
         .first('count'),
     ).toBe(14);
   });
-  it('registers ordinary users, normalizes email, rejects role injection and enforces admin access', async () => {
+  it('registers ordinary users, normalizes mobile, rejects role injection and enforces admin access', async () => {
     const { owner, member } = await accounts();
     expect((await client(db).request('/admin/users')).status).toBe(401);
     expect((await member.request('/admin/users')).status).toBe(403);
     const status = await member.data<AuthStatus>('/auth/status');
     expect(status.user).toMatchObject({
       name: memberCredentials.name,
-      email: memberCredentials.email,
+      mobile: memberCredentials.mobile,
       role: 'user',
     });
     expect((await member.data<Dataset>('/snapshot')).accounts).toEqual([]);
@@ -143,7 +147,7 @@ describe('multi-user accounts and administration', () => {
       (
         await client(db).request('/auth/register', 'POST', {
           ...memberCredentials,
-          email: 'other@example.test',
+          ticket: crypto.randomUUID(),
           role: 'admin',
         })
       ).status,
@@ -152,28 +156,20 @@ describe('multi-user accounts and administration', () => {
       (
         await client(db).request('/auth/register', 'POST', {
           ...memberCredentials,
-          email: ' MEMBER@EXAMPLE.TEST ',
+          ticket: crypto.randomUUID(),
         })
       ).status,
-    ).toBe(409);
+    ).toBe(401);
     const monitor = await owner.data<UserMonitor>('/admin/users');
     expect(monitor.stats).toEqual({ users: 2, admins: 1, signed_in_users: 2 });
     expect(Object.keys(monitor.data[0]).sort()).toEqual(
-      ['id', 'name', 'email', 'role', 'created_at', 'last_login_at', 'active_sessions'].sort(),
+      ['id', 'name', 'mobile', 'role', 'created_at', 'last_login_at', 'active_sessions'].sort(),
     );
     expect(JSON.stringify(monitor)).not.toMatch(/password|token_hash|SESSION_SECRET/);
     const login = client(db);
-    expect(
-      (
-        await login.request('/auth/login', 'POST', {
-          email: ' MEMBER@EXAMPLE.TEST ',
-          password: memberCredentials.password,
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (await login.request('/auth/login', 'POST', { password: memberCredentials.password })).status,
-    ).toBe(401);
+    await login.signIn({ name: 'Ignored', mobile: ' +91 90000-00002 ' });
+    expect((await login.data<AuthStatus>('/auth/status')).user).toMatchObject(memberCredentials);
+    expect((await owner.data<UserMonitor>('/admin/users?search=00002')).total).toBe(1);
   });
 
   it('isolates finance reads, references, updates, deletes, reports and exports', async () => {
@@ -314,48 +310,25 @@ describe('multi-user accounts and administration', () => {
     expect((await owner.data<Dataset>('/snapshot')).accounts).toHaveLength(2);
   });
 
-  it('scopes password changes and logout everywhere to the current user', async () => {
+  it('scopes logout everywhere to the current user', async () => {
     const { owner, member } = await accounts(),
-      oldMember = client(db, member.cookie);
-    await member.data('/auth/password', 'POST', {
-      current_password: memberCredentials.password,
-      new_password: 'a changed member password',
-    });
-    expect((await oldMember.request('/snapshot')).status).toBe(401);
-    expect((await owner.request('/snapshot')).status).toBe(200);
-    expect((await member.request('/snapshot')).status).toBe(200);
+      second = client(db);
+    await second.signIn(memberCredentials);
     await member.data('/auth/logout-all', 'POST');
     expect((await member.request('/snapshot')).status).toBe(401);
+    expect((await second.request('/snapshot')).status).toBe(401);
     expect((await owner.request('/snapshot')).status).toBe(200);
-    expect(
-      (
-        await member.request('/auth/login', 'POST', {
-          email: memberCredentials.email,
-          password: memberCredentials.password,
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await member.request('/auth/login', 'POST', {
-          email: memberCredentials.email,
-          password: 'a changed member password',
-        })
-      ).status,
-    ).toBe(200);
+    await member.signIn(memberCredentials);
   });
 
   it('paginates and searches the monitor and counts only unexpired sessions', async () => {
     const { owner, member } = await accounts(),
       second = client(db);
-    await second.data('/auth/login', 'POST', {
-      email: memberCredentials.email,
-      password: memberCredentials.password,
-    });
+    await second.signIn(memberCredentials);
     const list = await owner.data<UserMonitor>('/admin/users?search=MEMBER&limit=1');
     expect(list.total).toBe(1);
     expect(list.data).toHaveLength(1);
-    expect(list.data[0]).toMatchObject({ email: memberCredentials.email, active_sessions: 2 });
+    expect(list.data[0]).toMatchObject({ mobile: memberCredentials.mobile, active_sessions: 2 });
     const memberId = (await member.data<AuthStatus>('/auth/status')).user!.id;
     await db
       .prepare('UPDATE sessions SET absolute_expires_at=0 WHERE user_id=?')
@@ -393,54 +366,20 @@ describe('multi-user accounts and administration', () => {
     ).rejects.toThrow(/ownership/);
   });
 
-  it('limits registration and keeps login lockouts separate between accounts', async () => {
-    const { owner, member } = await accounts();
-    for (let i = 0; i < 5; i++)
-      expect(
-        (
-          await member.request('/auth/login', 'POST', {
-            email: memberCredentials.email,
-            password: 'incorrect member password',
-          })
-        ).status,
-      ).toBe(401);
+  it('keeps login limits separate between numbers', async () => {
+    await accounts();
+    const guest = client(db);
+    const input = await guest.challenge(memberCredentials.mobile);
     expect(
-      (
-        await member.request('/auth/login', 'POST', {
-          email: memberCredentials.email,
-          password: memberCredentials.password,
-        })
-      ).status,
+      (await guest.request('/auth/otp/request', 'POST', { mobile: input.mobile })).status,
     ).toBe(429);
-    expect(
-      (
-        await owner.request('/auth/login', 'POST', {
-          email: ownerCredentials.email,
-          password: ownerCredentials.password,
-        })
-      ).status,
-    ).toBe(200);
-    // Duplicate registrations count toward the public registration budget too.
-    for (let i = 0; i < 4; i++)
-      expect((await client(db).request('/auth/register', 'POST', memberCredentials)).status).toBe(
-        409,
-      );
-    expect(
-      (
-        await client(db).request('/auth/register', 'POST', {
-          ...memberCredentials,
-          email: 'blocked@example.test',
-        })
-      ).status,
-    ).toBe(429);
+    await guest.signIn(ownerCredentials);
+    expect((await guest.data<AuthStatus>('/auth/status')).user?.role).toBe('admin');
   });
-
-  it('keeps registration closed until the owner account is initialized', async () => {
+  it('keeps registration closed without a verified number', async () => {
     expect((await client(db).request('/auth/register', 'POST', memberCredentials)).status).toBe(
-      409,
+      400,
     );
-    expect(
-      (await db.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>())?.count,
-    ).toBe(0);
+    expect(await db.prepare('SELECT count(*) AS count FROM users').first('count')).toBe(0);
   });
 });

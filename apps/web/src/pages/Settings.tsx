@@ -21,7 +21,6 @@ export function SettingsPage() {
     [searchParams, setSearchParams] = useSearchParams(),
     save = useSave(),
     [category, setCategory] = useState<Category | true | null>(null),
-    [password, setPassword] = useState(false),
     [backup, setBackup] = useState<Backup | null>(null),
     [mode, setMode] = useState('merge'),
     [confirmation, setConfirmation] = useState(''),
@@ -122,13 +121,9 @@ export function SettingsPage() {
         <section className="panel">
           <SectionTitle title="Your private space" action={<ShieldCheck size={20} />} />
           <p className="muted">
-            Signed in as {user.name} ({user.email}). Changing your password signs out your other
-            sessions.
+            Signed in as {user.name} (+91 {user.mobile}). A one-time code verifies each new sign-in.
           </p>
           <div className="settings-buttons">
-            <button className="btn secondary" onClick={() => setPassword(true)}>
-              Change password
-            </button>
             <button
               className="text-btn danger"
               onClick={async () => {
@@ -156,7 +151,7 @@ export function SettingsPage() {
             <h3>A complete snapshot</h3>
             <p>
               All accounts, transactions, loans, investments, goals, categories, and budgets in one
-              JSON file. Passwords and sessions are excluded.
+              JSON file. Sign-in details and sessions are excluded.
             </p>
             <button
               className="btn secondary"
@@ -286,41 +281,6 @@ export function SettingsPage() {
             }
           }}
         />
-      )}
-      {password && (
-        <Dialog
-          title="Change your password"
-          submit="Update password"
-          onClose={() => setPassword(false)}
-          onSubmit={async (f) => {
-            await api('/auth/password', 'POST', {
-              current_password: str(f, 'current'),
-              new_password: str(f, 'new'),
-            });
-            setNotice('Password updated. Other sessions have been signed out.');
-          }}
-        >
-          <Field label="Current password">
-            <input
-              type="password"
-              name="current"
-              autoComplete="current-password"
-              minLength={12}
-              maxLength={128}
-              required
-            />
-          </Field>
-          <Field label="New password">
-            <input
-              type="password"
-              name="new"
-              autoComplete="new-password"
-              minLength={12}
-              maxLength={128}
-              required
-            />
-          </Field>
-        </Dialog>
       )}
       {backup && (
         <Dialog

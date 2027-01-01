@@ -15,7 +15,7 @@ afterEach(async () => {
 
 async function workspace() {
   const user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   const userId = (await user.data<AuthStatus>('/auth/status')).user!.id;
   const bank = await user.data<Account>('/accounts', 'POST', { name: 'Bank', type: 'bank' });
   const identity = { userId, currency: 'INR' };
@@ -155,7 +155,7 @@ it('keeps identical IDs independent across users', async () => {
   const reference = '000112233440';
   expect((await approve([{ ...row(), reference }])).status).toBe(201);
   const member = client(db);
-  await member.data('/auth/register', 'POST', memberCredentials);
+  await member.signIn(memberCredentials);
   const userId = (await member.data<AuthStatus>('/auth/status')).user!.id;
   const account = await member.data<Account>('/accounts', 'POST', {
     name: 'Other bank',
@@ -217,7 +217,7 @@ it('stores only four bank digits per user, keeps leading zeroes and supports edi
     expect((await saved())?.account_last_four).toBe('0067');
   }
   const member = client(db);
-  await member.data('/auth/register', 'POST', memberCredentials);
+  await member.signIn(memberCredentials);
   expect((await member.data<Dataset>('/snapshot')).accounts).toHaveLength(0);
   await member.data('/import', 'POST', { mode: 'replace', backup, confirmation: 'REPLACE' });
   await member.data(path, 'PUT', { type: 'bank', name: 'Member', account_last_four: '4567' });

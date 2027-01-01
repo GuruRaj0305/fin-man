@@ -1,5 +1,6 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
-import type { Account, AuthStatus, Dataset } from '@folio/shared';
+import type { Account, Dataset } from '@folio/shared';
 
 test('tag autocomplete searches the backend with debounce, cancellation and a scoped cache', async ({
   page,
@@ -12,12 +13,7 @@ test('tag autocomplete searches the backend with debounce, cancellation and a sc
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Backend Tags',
-    email: `backend-tags-${Date.now()}@example.test`,
-    password: 'local backend tag test password',
-  });
+  await newWorkspace(page, 'Backend Tags');
   const bank = await post<Account>('/accounts', { name: 'Tags bank', type: 'bank' });
   await post('/transactions', {
     date: '2026-11-01',

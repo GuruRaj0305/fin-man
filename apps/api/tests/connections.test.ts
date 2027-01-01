@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, afterAll, describe, it, expect, vi } from 'vites
 import { type Miniflare } from 'miniflare';
 import {
   backupSchema,
-  PERSON_SEARCH_EMAIL_ERROR,
+  PERSON_SEARCH_MOBILE_ERROR,
   type Account,
   type Dataset,
   type Backup,
@@ -12,17 +12,17 @@ import {
   type TransactionWithBalances,
 } from '@folio/shared';
 import { testDatabase, applyMigrations } from './database';
-import { client, ownerCredentials } from './client';
+import { client, ownerCredentials, uniqueMobile } from './client';
 import { storageId } from '../src/data';
 
 let mf: Miniflare, db: D1Database;
-type Actor = ReturnType<typeof client> & { userId: number; bank: Account; email: string };
+type Actor = ReturnType<typeof client> & { userId: number; bank: Account; mobile: string };
 let a: Actor, b: Actor, c: Actor;
 const date = '2026-01-10';
 beforeAll(async () => {
   ({ mf, db } = await testDatabase());
   await applyMigrations(db);
-  await client(db).data('/auth/setup', 'POST', ownerCredentials);
+  await client(db).signIn(ownerCredentials);
 });
 afterAll(async () => {
   await mf?.dispose();
@@ -31,19 +31,15 @@ beforeEach(async () => {
   await db.prepare('DELETE FROM login_attempts').run();
   const actor = async (name: string): Promise<Actor> => {
     const api = client(db),
-      email = `${crypto.randomUUID()}@example.test`;
-    await api.data('/auth/register', 'POST', {
-      name,
-      email,
-      password: 'a private connection test password',
-    });
+      mobile = uniqueMobile();
+    await api.signIn({ name, mobile });
     const status = await api.data<{ user: { id: number } }>('/auth/status');
     const bank = await api.data<Account>('/accounts', 'POST', {
       name: `${name} private bank`,
       type: 'bank',
       opening_balance: 1000000,
     });
-    return Object.assign(api, { userId: status.user.id, bank, email });
+    return Object.assign(api, { userId: status.user.id, bank, mobile });
   };
   a = await actor('Lender');
   b = await actor('Borrower');
@@ -92,7 +88,7 @@ async function overview(who: Actor) {
   }>('/overview?month=2026-01&today=2026-01-31');
 }
 describe('connections and private discovery', () => {
-  it('requires sign in and exact email lookup, exposes only identity, and rate limits searches', async ({
+  it('requires sign in and exact mobile lookup, exposes only identity, and rate limits searches', async ({
     onTestFinished,
   }) => {
     // Keep all 31 searches in one rate limit window, even across a minute boundary.
@@ -101,22 +97,26 @@ describe('connections and private discovery', () => {
     onTestFinished(() => {
       clock.mockRestore();
     });
-    expect((await client(db).request(`/people/search?email=${b.email}`)).status).toBe(401);
-    for (const email of ['', 'arvind@gmail', 'arvind@', 'arvind']) {
-      const invalid = await a.request(`/people/search?${new URLSearchParams({ email })}`);
-      expect(invalid.status).toBe(400);
-      expect(await invalid.json()).toMatchObject({ error: { message: PERSON_SEARCH_EMAIL_ERROR } });
-    }
-    const result = await a.data<{ data: Person[] }>(
-      `/people/search?email=${b.email.toUpperCase()}`,
+    expect((await client(db).request('/people/search', 'POST', { mobile: b.mobile })).status).toBe(
+      401,
     );
-    expect(result.data).toEqual([{ id: b.userId, name: 'Borrower', email: b.email }]);
-    expect(await a.data(`/people/search?email=${a.email}`)).toEqual({ data: [] });
-    expect((await a.request('/people/search?search=Borr')).status).toBe(400);
-    for (let i = 0; i < 28; i++) await a.data(`/people/search?email=${b.email}`);
-    expect((await a.request(`/people/search?email=${b.email}`)).status).toBe(429);
+    for (const mobile of ['', '123', '1234567890', 'abc']) {
+      const invalid = await a.request('/people/search', 'POST', { mobile });
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({
+        error: { message: PERSON_SEARCH_MOBILE_ERROR },
+      });
+    }
+    const result = await a.data<{ data: Person[] }>('/people/search', 'POST', {
+      mobile: '+91 ' + b.mobile,
+    });
+    expect(result.data).toEqual([{ id: b.userId, name: 'Borrower', mobile: b.mobile }]);
+    expect(await a.data('/people/search', 'POST', { mobile: a.mobile })).toEqual({ data: [] });
+    expect((await a.request('/people/search', 'POST', { search: 'Borr' })).status).toBe(400);
+    for (let i = 0; i < 28; i++) await a.data('/people/search', 'POST', { mobile: b.mobile });
+    expect((await a.request('/people/search', 'POST', { mobile: b.mobile })).status).toBe(429);
     clock.mockReturnValue(now + 60_000);
-    expect((await a.request(`/people/search?email=${b.email}`)).status).toBe(200);
+    expect((await a.request('/people/search', 'POST', { mobile: b.mobile })).status).toBe(200);
   });
   it('requires recipient approval, prevents duplicates and unwanted retries, and enforces membership', async () => {
     expect((await a.request('/connections', 'POST', { user_id: a.userId })).status).toBe(400);
@@ -430,7 +430,7 @@ describe('shared personal loans', () => {
     const connectionId = await connect(),
       l = await accept(await propose(connectionId));
     await b.data(`/connections/${connectionId}/block`, 'POST');
-    expect(await a.data(`/people/search?email=${b.email}`)).toEqual({ data: [] });
+    expect(await a.data('/people/search', 'POST', { mobile: b.mobile })).toEqual({ data: [] });
     expect((await a.request('/connections', 'POST', { user_id: b.userId })).status).toBe(409);
     expect((await a.request(`/connections/${connectionId}/unblock`, 'POST')).status).toBe(400);
     const p = await repayment(l);

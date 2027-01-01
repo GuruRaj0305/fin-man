@@ -159,7 +159,7 @@ function SharePlan({ detail, onClose }: Props) {
               { value: '', label: 'Choose your friend', disabled: true },
               ...accepted.map((c) => ({
                 value: c.id,
-                label: c.person.name + ' · ' + c.person.email,
+                label: c.person.name + ' · ' + c.person.mobile,
               })),
             ]}
           />

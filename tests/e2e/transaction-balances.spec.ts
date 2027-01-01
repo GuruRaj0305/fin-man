@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import type { Account, AuthStatus } from '@folio/shared';
+import type { Account } from '@folio/shared';
 
 test('transaction rows and details show historical balances for expenses, income and transfers', async ({
   page,
@@ -13,12 +14,7 @@ test('transaction rows and details show historical balances for expenses, income
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Balance History',
-    email: `balances-${Date.now()}@example.test`,
-    password: 'local balance history password',
-  });
+  await newWorkspace(page, 'Balance History');
   const bank = await post<Account>('/accounts', {
     name: 'Bank',
     type: 'bank',

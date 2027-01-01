@@ -26,7 +26,14 @@ import {
   Loader2,
   Users,
 } from 'lucide-react';
-import type { Dataset, AuthStatus, User } from '@folio/shared';
+import {
+  mobileSchema,
+  type OtpChallenge,
+  type OtpResult,
+  type Dataset,
+  type AuthStatus,
+  type User,
+} from '@folio/shared';
 import { api, useSnapshot, useOverview, today, type Overview } from './lib';
 import { Loading, ErrorState } from './components/ui';
 import { TransactionDialog } from './components/forms';
@@ -114,7 +121,7 @@ export function App() {
     };
   }, [qc]);
   useEffect(() => {
-    if (auth.data && !auth.data.authenticated) bindPhone('');
+    if (auth.data && !auth.data.user?.mobile) bindPhone('');
   }, [auth.data]);
   const {
     needRefresh: [refresh, setRefresh],
@@ -153,19 +160,15 @@ export function App() {
             retry={() => void auth.refetch()}
           />
         </div>
-      ) : auth.data.authenticated && auth.data.user ? (
-        auth.data.user.email === null ? (
-          <CompleteProfile user={auth.data.user} />
-        ) : (
-          <WorkspaceApp
-            key={auth.data.user.id}
-            user={auth.data.user}
-            theme={theme}
-            setTheme={setTheme}
-          />
-        )
+      ) : auth.data.authenticated && auth.data.user?.mobile ? (
+        <WorkspaceApp
+          key={auth.data.user.id}
+          user={auth.data.user}
+          theme={theme}
+          setTheme={setTheme}
+        />
       ) : (
-        <Auth status={auth.data} />
+        <Auth key={auth.data.user?.id ?? 'guest'} status={auth.data} />
       )}
     </>
   );
@@ -198,36 +201,86 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 function Auth({ status }: { status: AuthStatus }) {
-  const setup = status.needs_setup;
-  const navigate = useNavigate();
-  const qc = useQueryClient(),
+  const navigate = useNavigate(),
+    qc = useQueryClient();
+  const [mobile, setMobile] = useState(''),
+    [code, setCode] = useState(''),
+    [challenge, setChallenge] = useState<OtpChallenge>(),
+    [ticket, setTicket] = useState(''),
+    [resendAt, setResendAt] = useState(0),
+    [seconds, setSeconds] = useState(0),
     [error, setError] = useState(''),
-    [pending, setPending] = useState(false),
-    [mode, setMode] = useState<'login' | 'register' | 'legacy'>('login');
-  const creating = setup || mode === 'register';
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    [pending, setPending] = useState(false);
+  const linking = status.user !== null;
+  useEffect(() => {
+    if (!resendAt) return;
+    const timer = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      setSeconds(left);
+      if (!left) window.clearInterval(timer);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [resendAt]);
+  function restart() {
     setError('');
-    if (creating && f.get('password') !== f.get('confirm')) {
-      setError('Your passwords do not match');
-      return;
-    }
+    setCode('');
+    setChallenge(undefined);
+    setTicket('');
+    setResendAt(0);
+    setSeconds(0);
+  }
+  async function send() {
+    const number = mobileSchema.safeParse(mobile);
+    if (!number.success) throw new Error('Enter a valid 10-digit Indian mobile number.');
+    const result = await api<OtpChallenge>('/auth/otp/request', 'POST', { mobile: number.data });
+    setMobile(number.data);
+    setChallenge(result);
+    setCode('');
+    setSeconds(result.resend_after);
+    setResendAt(Date.now() + result.resend_after * 1000);
+  }
+  async function perform(task: () => Promise<void>) {
+    if (pending) return;
     setPending(true);
+    setError('');
     try {
-      await api(setup ? '/auth/setup' : creating ? '/auth/register' : '/auth/login', 'POST', {
-        password: String(f.get('password')),
-        ...(creating ? { name: String(f.get('name')) } : {}),
-        ...(mode === 'legacy' && !creating ? {} : { email: String(f.get('email')) }),
-      });
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
-      navigate('/', { replace: true });
-      await qc.invalidateQueries({ queryKey: ['auth'] });
+      await task();
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setPending(false);
     }
+  }
+  async function refresh() {
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
+    navigate('/', { replace: true });
+    await qc.invalidateQueries({ queryKey: ['auth'] });
+  }
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    void perform(async () => {
+      if (ticket) {
+        await api('/auth/register', 'POST', {
+          mobile,
+          ticket,
+          name: String(form.get('name')).trim(),
+        });
+      } else if (challenge) {
+        const result = await api<OtpResult>('/auth/otp/verify', 'POST', {
+          mobile,
+          challenge_id: challenge.challenge_id,
+          code,
+        });
+        if ('ticket' in result) {
+          setTicket(result.ticket);
+          setCode('');
+          setResendAt(0);
+          return;
+        }
+      } else return send();
+      await refresh();
+    });
   }
   return (
     <main className="auth-layout">
@@ -270,173 +323,153 @@ function Auth({ status }: { status: AuthStatus }) {
         </div>
         <form className="auth-form" onSubmit={submit}>
           <SmartSiteNotice />
-          <div className="eyebrow">{creating ? 'YOUR NEXT CHAPTER' : 'WELCOME BACK'}</div>
+          <div className="eyebrow">
+            {ticket ? 'NEW WORKSPACE' : linking ? 'ACCOUNT UPDATE' : 'SECURE SIGN-IN'}
+          </div>
           <h2>
-            {setup
-              ? 'Make yourself at home.'
-              : creating
-                ? 'A workspace of your own.'
-                : 'A little peace of mind.'}
+            {ticket
+              ? 'What’s your name?'
+              : challenge
+                ? 'Enter your OTP'
+                : linking
+                  ? 'Link your mobile'
+                  : status.needs_setup
+                    ? 'Set up Folio'
+                    : 'Sign in to Folio'}
           </h2>
-          <p>
-            {creating
-              ? 'Create your account for a private place to manage your finances.'
-              : mode === 'legacy'
-                ? 'Use your existing owner password. You can choose your login email next.'
-                : 'Sign in with your email and password.'}
+          <p aria-live="polite">
+            {ticket
+              ? `+91 ${mobile} is verified. Create a new workspace with this number.`
+              : challenge
+                ? challenge.delivery === 'console'
+                  ? `Your code for +91 ${mobile} is in the local API terminal. It expires in ${challenge.expires_in / 60} minutes.`
+                  : `We sent a six-digit code to +91 ${mobile}. It expires in ${challenge.expires_in / 60} minutes.`
+                : linking
+                  ? `Verify a mobile number to keep using ${status.user?.name}’s workspace. This signs out other devices.`
+                  : 'Use your mobile number to sign in or create a new account.'}
           </p>
-          {creating && (
+          {ticket ? (
             <label className="field">
               <span>Your name</span>
-              <input name="name" autoComplete="name" required maxLength={120} />
-            </label>
-          )}
-          {(creating || mode !== 'legacy') && (
-            <label className="field">
-              <span>Email address</span>
-              <input name="email" type="email" autoComplete="username" required maxLength={254} />
-            </label>
-          )}
-          <label className="field">
-            <span>{creating ? 'Create a password' : 'Password'}</span>
-            <input
-              name="password"
-              aria-label={creating ? 'Create a password' : 'Password'}
-              type="password"
-              autoComplete={creating ? 'new-password' : 'current-password'}
-              required
-              minLength={12}
-              maxLength={128}
-              placeholder="At least 12 characters"
-              autoFocus
-            />
-          </label>
-          {creating && (
-            <label className="field">
-              <span>Confirm password</span>
               <input
-                name="confirm"
-                type="password"
-                autoComplete="new-password"
+                key="name"
+                name="name"
+                autoComplete="name"
+                autoFocus
                 required
-                minLength={12}
-                maxLength={128}
-                placeholder="One more time"
+                pattern=".*\S.*"
+                maxLength={120}
               />
             </label>
+          ) : challenge ? (
+            <label className="field">
+              <span>One-time code</span>
+              <input
+                key={challenge.challenge_id}
+                className="otp-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                pattern="[0-9]{6}"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="000000"
+              />
+            </label>
+          ) : (
+            <div className="field">
+              <label htmlFor="sign-in-mobile">Mobile number</label>
+              <div className="auth-mobile-input">
+                <span aria-hidden="true">+91</span>
+                <input
+                  id="sign-in-mobile"
+                  name="mobile"
+                  type="tel"
+                  autoComplete="tel-national"
+                  inputMode="tel"
+                  required
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  maxLength={24}
+                  placeholder="10-digit mobile number"
+                />
+              </div>
+            </div>
           )}
           {error && (
             <p className="form-error" role="alert">
               {error}
             </p>
           )}
-          <button className="btn primary auth-submit" disabled={pending || !navigator.onLine}>
-            {pending ? <Loader2 size={18} className="spin" /> : null}
-            {pending ? 'Opening your workspace…' : creating ? 'Create my workspace' : 'Sign in'}
+          <button
+            className="btn primary auth-submit"
+            disabled={pending || !navigator.onLine || (!!challenge && !ticket && code.length !== 6)}
+          >
+            {pending ? (
+              <>
+                <Loader2 size={18} className="spin" /> Please wait…
+              </>
+            ) : ticket ? (
+              'Create my workspace'
+            ) : challenge ? (
+              linking ? (
+                'Verify and link'
+              ) : (
+                'Verify OTP'
+              )
+            ) : (
+              'Send OTP'
+            )}
             <ArrowUpRight size={18} />
           </button>
-          {!setup && (
-            <div className="auth-options">
-              {(creating || status.registration_open) && (
-                <button
-                  type="button"
-                  className="text-btn"
-                  disabled={pending}
-                  onClick={() => {
-                    setMode(creating ? 'login' : 'register');
-                    setError('');
-                  }}
-                >
-                  {creating ? 'Already have an account? Sign in' : 'Create an account'}
-                </button>
-              )}
-              {status.legacy_owner && !creating && (
-                <button
-                  type="button"
-                  className="text-btn"
-                  disabled={pending}
-                  onClick={() => {
-                    setMode(mode === 'legacy' ? 'login' : 'legacy');
-                    setError('');
-                  }}
-                >
-                  {mode === 'legacy'
-                    ? 'Sign in with email'
-                    : 'Existing owner? Sign in with your password'}
-                </button>
-              )}
-            </div>
-          )}
+          <div className="auth-options">
+            {challenge && !ticket && (
+              <button
+                className="text-btn"
+                type="button"
+                disabled={pending || !!seconds || !navigator.onLine}
+                onClick={() => void perform(send)}
+              >
+                {seconds ? `Resend OTP in ${seconds}s` : 'Resend OTP'}
+              </button>
+            )}
+            {challenge && (
+              <button className="text-btn" type="button" disabled={pending} onClick={restart}>
+                Change number
+              </button>
+            )}
+            {linking && (
+              <button
+                className="text-btn"
+                type="button"
+                disabled={pending}
+                onClick={() =>
+                  void perform(async () => {
+                    await api('/auth/logout', 'POST', {});
+                    restart();
+                    await refresh();
+                  })
+                }
+              >
+                Sign out
+              </button>
+            )}
+          </div>
           <div className="auth-reassurance">
             <ShieldCheck size={16} />
             <span>
-              Your account. Your finances. Your pace.
-              <br />
-              Your financial records are private to your account.
+              {ticket
+                ? 'Already have a workspace? Link this number from a signed-in device or contact your administrator before creating a new one.'
+                : challenge
+                  ? 'Keep this code private. Folio will never ask you to share it.'
+                  : 'Your financial records stay private to your account.'}
             </span>
           </div>
         </form>
         <span className="auth-bottom">A more considered relationship with money.</span>
       </section>
-    </main>
-  );
-}
-function CompleteProfile({ user }: { user: User }) {
-  const qc = useQueryClient(),
-    [error, setError] = useState(''),
-    [pending, setPending] = useState(false);
-  return (
-    <main className="profile-layout">
-      <Brand />
-      <form
-        className="auth-form"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          setError('');
-          setPending(true);
-          const form = new FormData(event.currentTarget);
-          try {
-            await api('/auth/profile', 'POST', {
-              name: String(form.get('name')),
-              email: String(form.get('email')),
-            });
-            await qc.invalidateQueries({ queryKey: ['auth'] });
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setPending(false);
-          }
-        }}
-      >
-        <div className="eyebrow">YOUR EXISTING WORKSPACE</div>
-        <h2>Finish your account</h2>
-        <p>
-          Choose your name and login email. Your password and financial records are already here.
-          This account is the administrator.
-        </p>
-        <label className="field">
-          <span>Your name</span>
-          <input
-            name="name"
-            autoComplete="name"
-            defaultValue={user.name}
-            required
-            maxLength={120}
-          />
-        </label>
-        <label className="field">
-          <span>Email address</span>
-          <input name="email" type="email" autoComplete="username" required maxLength={254} />
-        </label>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <button className="btn primary auth-submit" disabled={pending || !navigator.onLine}>
-          {pending ? 'Saving…' : 'Save account details'}
-        </button>
-      </form>
     </main>
   );
 }

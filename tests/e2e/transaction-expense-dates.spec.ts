@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import { EXPENSE_DATE_ERROR, type Account, type AuthStatus } from '@folio/shared';
+import { EXPENSE_DATE_ERROR, type Account } from '@folio/shared';
 
 test.use({ timezoneId: 'Asia/Kolkata' });
 
@@ -20,12 +21,7 @@ test('expense dates use the local day, block future spending, and let users corr
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Expense Dates',
-    email: `expense-dates-${Date.now()}@example.test`,
-    password: 'local expense date test password',
-  });
+  await newWorkspace(page, 'Expense Dates');
   const bank = await post<Account>('/accounts', {
     name: 'Date check bank',
     type: 'bank',

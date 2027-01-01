@@ -91,7 +91,7 @@ export function PersonalLoans() {
         (filter === 'active' && l.status === 'accepted' && l.outstanding > 0) ||
         (filter === 'settled' && l.status === 'accepted' && l.outstanding === 0) ||
         (filter === 'overdue' && l.overdue)) &&
-      `${l.lender.name} ${l.borrower.name} ${l.lender.email ?? ''} ${l.borrower.email ?? ''} ${l.contact ?? ''} ${l.note}`
+      `${l.lender.name} ${l.borrower.name} ${l.lender.mobile ?? ''} ${l.borrower.mobile ?? ''} ${l.contact ?? ''} ${l.note}`
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
@@ -182,7 +182,7 @@ export function PersonalLoans() {
                   <span className="tag">Private EMI plan</span>
                 </div>
                 <h2>{loan.on_behalf_of}</h2>
-                <span className="user-email">{loan.name}</span>
+                <span className="user-mobile">{loan.name}</span>
                 <small>{coverage!.balance < 0 ? 'Advance credit' : 'Owed to you now'}</small>
                 <strong className="personal-loan-amount">
                   <Money value={Math.abs(coverage!.balance)} currency={loan.currency} />
@@ -212,13 +212,13 @@ export function PersonalLoans() {
                     {needsResponse(l) && <span className="tag">Your response needed</span>}
                   </div>
                   <h2>{friend.name}</h2>
-                  <span className="user-email">
+                  <span className="user-mobile">
                     {l.tracking === 'private'
                       ? l.contact ||
                         (l.counterparty_kind === 'business'
                           ? 'Business or lender'
                           : 'Private person record')
-                      : friend.email}
+                      : friend.mobile}
                   </span>
                   <small>
                     {l.status === 'pending' ? 'Requested amount' : lent ? 'Owed to you' : 'You owe'}
@@ -347,7 +347,7 @@ export function PersonalLoanDetail() {
         description={
           privateRecord
             ? l.contact || 'Private record · Only visible in your workspace'
-            : (friend.email ?? undefined)
+            : (friend.mobile ?? undefined)
         }
         action={<span className={`badge ${l.overdue ? 'expense' : ''}`}>{stateLabel(l)}</span>}
       />

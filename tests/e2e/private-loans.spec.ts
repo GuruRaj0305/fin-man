@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import type { Account, AuthStatus } from '@folio/shared';
+import type { Account } from '@folio/shared';
 
 const timezoneId = 'Asia/Kolkata';
 const timezoneHeaders = { 'X-Finance-Timezone': timezoneId };
@@ -22,14 +23,9 @@ for (const width of [1440, 390]) {
       expect(result.ok(), await result.text()).toBe(true);
       return result.json();
     };
-    const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-    await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-      name: 'Morgan Ellis',
-      email: `private-${width}-${Date.now()}@example.test`,
-      password: 'a private independent loan test password',
-    });
+    await newWorkspace(page, 'Morgan Ellis');
     await page.goto('/connections');
-    await page.getByLabel('Friend’s email address').fill(`not-a-member-${width}@example.test`);
+    await page.getByLabel('Friend’s mobile number').fill('7000000123');
     await page.getByRole('button', { name: 'Find person', exact: true }).click();
     await expect(page.getByText('No matching member', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Record a private loan', exact: true }).click();

@@ -36,7 +36,7 @@ const terms = {
 const input = { name: 'Everyday', type: 'credit_card', opening_balance: -1000, card: terms };
 async function setup() {
   const user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   const card = await user.data<Account>('/accounts', 'POST', input);
   const bank = await user.data<Account>('/accounts', 'POST', {
     name: 'Main',
@@ -142,7 +142,7 @@ it('validates card terms, date bounds, eligible sources and archived history', a
 it('round trips mixed ledgers through CSV, portable JSON, merge and replace with owner isolation', async () => {
   const { card, bank, user, charge, refund, payment } = await setup();
   const other = client(db);
-  await other.data('/auth/register', 'POST', memberCredentials);
+  await other.signIn(memberCredentials);
   expect((await other.request('/accounts/' + card.id)).status).toBe(404);
   expect((await other.request('/transactions', 'POST', charge)).status).toBe(400);
   await user.data('/import/csv', 'POST', {
@@ -267,7 +267,7 @@ it('counts a limit only while it has active cards and preserves links on older a
 it('scopes group references and restores shared limits, including non-owner IDs and old backups', async () => {
   const { user, card } = await setup(),
     other = client(db);
-  await other.data('/auth/register', 'POST', memberCredentials);
+  await other.signIn(memberCredentials);
   const options = { name: 'Rewards', card_ids: [card.id], credit_limit: 80000 };
   const group = await user.data<CardLimit>('/card-limits', 'POST', options);
   const memberInput = { ...input, name: 'Rewards B', card: { ...terms, limit_id: group.id } };

@@ -12,9 +12,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await mf?.dispose();
 });
-async function workspace(credentials = ownerCredentials, setup = true) {
+async function workspace(credentials = ownerCredentials) {
   const user = client(db);
-  await user.data(setup ? '/auth/setup' : '/auth/register', 'POST', credentials);
+  await user.signIn(credentials);
   const bank = await user.data<Account>('/accounts', 'POST', {
     name: 'Bank',
     type: 'bank',
@@ -168,7 +168,7 @@ it('includes the full loan payment and keeps workspace histories isolated', asyn
     balance_before: 50000,
     balance_after: 40000,
   });
-  const member = await workspace(memberCredentials, false);
+  const member = await workspace(memberCredentials);
   await member.add({ amount: 60000 });
   expect((await member.list()).data[0]).toMatchObject({
     balance_before: 50000,

@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir, readFile } from 'node:fs/promises';
-import type { Account, AuthStatus } from '@folio/shared';
+import type { Account } from '@folio/shared';
 
 test('account details show scoped history, balances, goals and account actions', async ({
   page,
@@ -13,12 +14,7 @@ test('account details show scoped history, balances, goals and account actions',
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Account Details',
-    email: `account-details-${Date.now()}@example.test`,
-    password: 'local account details password',
-  });
+  await newWorkspace(page, 'Account Details');
   const savings = await post<Account>('/accounts', {
     name: 'Holiday savings',
     type: 'savings',

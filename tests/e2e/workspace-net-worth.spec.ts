@@ -1,5 +1,6 @@
+import { newWorkspace } from './auth';
 import { test, expect } from '@playwright/test';
-import type { Account, AuthStatus } from '@folio/shared';
+import type { Account } from '@folio/shared';
 
 test('overview explains a negative net worth on desktop and mobile', async ({ page }) => {
   const post = async <T>(path: string, data: unknown): Promise<T> => {
@@ -14,12 +15,7 @@ test('overview explains a negative net worth on desktop and mobile', async ({ pa
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Demo',
-    email: 'overview-' + Date.now() + '@example.test',
-    password: 'test overview password',
-  });
+  await newWorkspace(page, 'Demo');
   const date = '2026-01-01';
   const bank = await post<Account>('/accounts', {
     name: 'Current',

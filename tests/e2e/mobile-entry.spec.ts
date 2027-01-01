@@ -1,5 +1,6 @@
+import { newWorkspace } from './auth';
 import { expect, test, type Page } from '@playwright/test';
-import type { AuthStatus, Dataset } from '@folio/shared';
+import type { Dataset } from '@folio/shared';
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -7,20 +8,8 @@ test.use({
   hasTouch: true,
   timezoneId: 'Asia/Kolkata',
 });
-async function workspace(page: Page, testClient: number) {
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  const response = await page.request.post(
-    '/api/v1/auth/' + (status.needs_setup ? 'setup' : 'register'),
-    {
-      headers: { 'X-Finance-Client': 'web', 'CF-Connecting-IP': '192.0.2.' + testClient },
-      data: {
-        name: 'Guided entry',
-        email: 'entry-' + Date.now() + '@example.test',
-        password: 'isolated entry test password',
-      },
-    },
-  );
-  expect(response.ok(), await response.text()).toBe(true);
+async function workspace(page: Page) {
+  await newWorkspace(page, 'Guided entry');
   const snapshot = async (): Promise<Dataset> =>
     (await page.request.get('/api/v1/snapshot')).json();
   const dialog = page.getByRole('dialog');
@@ -40,7 +29,7 @@ async function workspace(page: Page, testClient: number) {
 test('account setup skips a flexible balance, reopens dependent steps and preserves the draft', async ({
   page,
 }) => {
-  const { start, dialog, tap, save, snapshot } = await workspace(page, 225);
+  const { start, dialog, tap, save, snapshot } = await workspace(page);
   await start('/accounts', 'Add account');
   await page.screenshot({ path: '.local/qa/entry-account.png' });
   await tap('Cash');
@@ -87,7 +76,7 @@ test('account setup skips a flexible balance, reopens dependent steps and preser
 test('budget, goal, and contribution shortcuts preserve custom values and notes', async ({
   page,
 }) => {
-  const { start, dialog, tap, save, snapshot } = await workspace(page, 226);
+  const { start, dialog, tap, save, snapshot } = await workspace(page);
   await start('/budgets', 'Add budget');
   await tap('Food');
   await tap('₹500');
@@ -128,7 +117,7 @@ test('budget, goal, and contribution shortcuts preserve custom values and notes'
 });
 
 test('holding setup, buy and valuation work on a small phone', async ({ page }) => {
-  const { start, dialog, tap, save, snapshot } = await workspace(page, 227);
+  const { start, dialog, tap, save, snapshot } = await workspace(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await start('/investments', 'Add investment');
   await tap('stock');
@@ -157,7 +146,7 @@ test('holding setup, buy and valuation work on a small phone', async ({ page }) 
 test('private balances skip funding accounts while new payments use the chosen account', async ({
   page,
 }) => {
-  const { dialog, tap, save, snapshot } = await workspace(page, 228);
+  const { dialog, tap, save, snapshot } = await workspace(page);
   await page.goto('/personal-loans?new=private');
   await tap('I borrowed money');
   await dialog.getByLabel('Person or business name', { exact: true }).fill('Alex');
@@ -195,7 +184,7 @@ test('private balances skip funding accounts while new payments use the chosen a
 });
 
 test('a short category form keeps its type shortcut and saves in one sheet', async ({ page }) => {
-  const { dialog, tap, save, snapshot } = await workspace(page, 229);
+  const { dialog, tap, save, snapshot } = await workspace(page);
   await page.goto('/settings?new-category=income');
   await expect(dialog.getByRole('button', { name: 'Income' })).toHaveAttribute(
     'aria-pressed',
@@ -211,7 +200,7 @@ test('a short category form keeps its type shortcut and saves in one sheet', asy
 test('refreshing after creating the first eligible account keeps the payment draft', async ({
   page,
 }) => {
-  const { dialog, tap, save, snapshot } = await workspace(page, 230);
+  const { dialog, tap, save, snapshot } = await workspace(page);
   await page.goto('/personal-loans?new=private');
   await tap('I lent money');
   await dialog.getByLabel('Person or business name', { exact: true }).fill('Jay');

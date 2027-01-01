@@ -33,8 +33,8 @@ beforeEach(async () => {
   await applyMigrations(db);
   user = client(db);
   other = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
-  await other.data('/auth/register', 'POST', memberCredentials);
+  await user.signIn(ownerCredentials);
+  await other.signIn(memberCredentials);
 });
 afterEach(async () => {
   await mf?.dispose();

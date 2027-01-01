@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Miniflare } from 'miniflare';
 import type { Account, AuthStatus, Backup, Dataset, PersonalLoan } from '@folio/shared';
 import { applyMigrations, testDatabase } from './database';
-import { client, ownerCredentials } from './client';
+import { client, ownerCredentials, uniqueMobile } from './client';
 import { storageId } from '../src/data';
 
 let mf: Miniflare, db: D1Database;
@@ -12,7 +12,7 @@ const date = '2026-01-10';
 beforeAll(async () => {
   ({ mf, db } = await testDatabase());
   await applyMigrations(db);
-  await client(db).data('/auth/setup', 'POST', ownerCredentials);
+  await client(db).signIn(ownerCredentials);
 });
 afterAll(async () => {
   await mf?.dispose();
@@ -21,11 +21,7 @@ beforeEach(async () => {
   await db.prepare('DELETE FROM login_attempts').run();
   const actor = async (name: string): Promise<Actor> => {
     const api = client(db);
-    await api.data('/auth/register', 'POST', {
-      name,
-      email: `${crypto.randomUUID()}@example.test`,
-      password: 'a private loan test password',
-    });
+    await api.signIn({ name, mobile: uniqueMobile() });
     const auth = await api.data<AuthStatus>('/auth/status');
     const bank = await api.data<Account>('/accounts', 'POST', {
       name: 'Private bank',

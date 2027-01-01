@@ -1,15 +1,21 @@
+import { verifyNumber } from './auth';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
 import { localDate, formatMoney } from '../../packages/shared/src/calculations';
 import type { Dataset } from '@folio/shared';
-const password = 'my local test password';
-const ownerEmail = 'owner@example.test';
+const ownerMobile = '9000000001';
+let ownerCookies: Awaited<ReturnType<ReturnType<Page['context']>['cookies']>> | undefined;
 test.describe.configure({ mode: 'serial' });
 async function login(page: Page) {
+  if (ownerCookies) await page.context().addCookies(ownerCookies);
   await page.goto('/');
-  await page.getByLabel('Email address', { exact: true }).fill(ownerEmail);
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  if (!ownerCookies) {
+    await verifyNumber(page, ownerMobile);
+    await expect(
+      page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
+    ).toBeVisible();
+    ownerCookies = await page.context().cookies();
+  }
   await expect(
     page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
   ).toBeVisible();
@@ -25,25 +31,19 @@ async function chooseChoice(page: Page, label: string, text: string) {
     .getByRole('option', { name: text, exact: true })
     .click();
 }
-test('first run sets a password, signs out, and logs in', async ({ page }) => {
+test('first run verifies by OTP, signs out, and logs in', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Make yourself at home.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Set up Folio' })).toBeVisible();
+  await expect(page.locator('input[type=password], input[type=email]')).toHaveCount(0);
+  await verifyNumber(page, '+91 ' + ownerMobile);
   await page.getByLabel('Your name', { exact: true }).fill('Test Owner');
-  await page.getByLabel('Email address', { exact: true }).fill(ownerEmail);
-  await page.getByLabel('Create a password').fill(password);
-  await page.getByLabel('Confirm password').fill(password);
   await page.getByRole('button', { name: 'Create my workspace' }).click();
   await expect(
     page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'A little peace of mind.' })).toBeVisible();
-  await page.getByLabel('Email address', { exact: true }).fill(ownerEmail);
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sign in to Folio' })).toBeVisible();
+  await login(page);
 });
 test('adds an account, income, expense, and verifies balance', async ({ page }) => {
   await login(page);
@@ -233,15 +233,13 @@ test('self-registration isolates workspaces and the admin monitor lists current 
   await login(page);
   await page.getByRole('link', { name: 'Admin monitor', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Current users', exact: true })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: ownerEmail })).toContainText(
+  await expect(page.getByRole('row').filter({ hasText: ownerMobile })).toContainText(
     'Administrator',
   );
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  ownerCookies = undefined;
+  await verifyNumber(page, '9000000002');
   await page.getByLabel('Your name', { exact: true }).fill('Second User');
-  await page.getByLabel('Email address', { exact: true }).fill('second@example.test');
-  await page.getByLabel('Create a password', { exact: true }).fill('second private test password');
-  await page.getByLabel('Confirm password', { exact: true }).fill('second private test password');
   await page.getByRole('button', { name: 'Create my workspace', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
@@ -263,14 +261,14 @@ test('self-registration isolates workspaces and the admin monitor lists current 
     await expect(admin.getByText('Everyday testing', { exact: true })).toBeVisible();
     await expect(admin.getByText('Member private bank', { exact: true })).toHaveCount(0);
     await admin.getByRole('link', { name: 'Admin monitor', exact: true }).click();
-    const row = admin.getByRole('row').filter({ hasText: 'second@example.test' });
+    const row = admin.getByRole('row').filter({ hasText: '9000000002' });
     await expect(row).toContainText('Second User');
     await expect(row.getByRole('cell').nth(1)).toHaveText('User');
     await expect(row.getByRole('cell').last()).toHaveText('1');
-    await admin.getByLabel('Search users').fill('second@example.test');
-    await expect(admin.getByRole('row').filter({ hasText: ownerEmail })).toHaveCount(0);
+    await admin.getByLabel('Search users').fill('9000000002');
+    await expect(admin.getByRole('row').filter({ hasText: ownerMobile })).toHaveCount(0);
     await admin.getByLabel('Search users').fill('');
-    await expect(admin.getByRole('row').filter({ hasText: ownerEmail })).toBeVisible();
+    await expect(admin.getByRole('row').filter({ hasText: ownerMobile })).toBeVisible();
     await mkdir('.local/qa', { recursive: true });
     await admin.screenshot({
       path: '.local/qa/admin-users-desktop.png',

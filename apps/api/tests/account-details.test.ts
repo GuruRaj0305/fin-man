@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 async function setup() {
   const user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   const account = await user.data<Account>('/accounts', 'POST', {
     name: 'Savings',
     type: 'savings',
@@ -184,7 +184,7 @@ it('requires authentication and hides accounts belonging to another workspace', 
   const { user, account, detail } = await setup();
   expect((await client(db).request(`/accounts/${account.id}`)).status).toBe(401);
   const member = client(db);
-  await member.data('/auth/register', 'POST', memberCredentials);
+  await member.signIn(memberCredentials);
   const privateAccount = await member.data<Account>('/accounts', 'POST', {
     name: 'Private',
     type: 'cash',

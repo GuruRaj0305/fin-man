@@ -1,6 +1,6 @@
 # Folio · Personal finance
 
-A personal finance tracker with private user workspaces and an administrator user monitor, for desktop Linux and Android Chrome. React 18, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Recharts, and a PWA shell with Express 5 on Cloudflare Workers and D1. Email/password registration is supported. There are no analytics, advertising, live prices, paid dependencies, or remotely hosted third-party scripts.
+A personal finance tracker with private user workspaces and an administrator user monitor, for desktop Linux and Android Chrome. React 18, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Recharts, and a PWA shell with Express 5 on Cloudflare Workers and D1. Indian mobile numbers and one-time codes handle registration and sign-in. Local development works without SMS charges. Production uses Fast2SMS.
 
 **The app was built and verified locally, then deployed to Cloudflare with explicit owner authorization. Setup and test scripts remain local-only. See the production deployment record below.**
 
@@ -21,9 +21,9 @@ npm run db:migrate:local
 npm run dev
 ```
 
-Open **http://localhost:5179**. On the first visit, create the owner account with your name, email, and password (12–128 characters). The first account is the administrator; subsequent registrations create ordinary users. There is no default password or pre-created user. Use `localhost` consistently: the configured origin is `http://localhost:5179`, and cookies belong to that host. Vite proxies `/api` to the Worker at `127.0.0.1:8787`.
+Open **http://localhost:5179**. Enter your 10-digit Indian mobile number, select **Send OTP** and enter the six-digit code printed by the local API terminal. New users then enter a display name. The first verified user on an empty development database becomes the administrator. Existing users should [link their workspace](#moving-existing-workspaces-to-mobile-sign-in) before creating a new one. Vite proxies `/api` to the Worker at `127.0.0.1:8787`.
 
-Development and preview bind to `localhost` so the printed browser URL matches `APP_ORIGIN`. Opening `http://127.0.0.1:5179` instead uses a different origin and setup/login writes return 403. Open the `localhost` URL to resolve this. The Worker's local configuration comes from `apps/api/.dev.vars`, not the repository-root `.env`.
+Development and preview bind to `localhost` so the printed browser URL matches `APP_ORIGIN`. Opening `http://127.0.0.1:5179` instead uses a different origin and sign-in writes return 403. Open the `localhost` URL to resolve this. The Worker's local configuration comes from `apps/api/.dev.vars`, not the repository-root `.env`.
 
 `local:init` creates `apps/api/.dev.vars` with a random 48-byte session secret and mode `0600`. It leaves an existing environment untouched. The example is [apps/api/.dev.vars.example](apps/api/.dev.vars.example). Secret values must never be committed. Vite has no secrets; `VITE_API_BASE` optionally changes the **same-origin path** from `/api/v1`. Cross-origin API URLs are intentionally rejected so session and CSRF behavior stays predictable.
 
@@ -33,7 +33,7 @@ For a demo, before entering any real records:
 npm run db:seed:local
 ```
 
-The seed adds four accounts, three months of transactions, a loan, three holdings with entries and valuation history, a goal, and budgets. It does not create a password. It refuses to seed if finance records already exist. Demo data is inserted into local D1 only.
+The seed adds four accounts, three months of transactions, a loan, three holdings with entries and valuation history, a goal, and budgets. It does not create a user. It refuses to seed if finance records already exist. Demo data is inserted into local D1 only.
 
 To start fresh, **stop the dev server and export anything you want to keep first**:
 
@@ -44,15 +44,15 @@ npm run db:seed:local
 npm run dev
 ```
 
-Reset permanently removes the dedicated `apps/api/.wrangler/state` directory, including the local password and sessions, and reapplies migrations. It cannot target a remote database. An E2E reset uses a separate `.local/e2e-d1` directory and never resets your development data.
+Reset permanently removes the dedicated `apps/api/.wrangler/state` directory, including local users and sessions, and reapplies migrations. It cannot target a remote database. An E2E reset uses a separate `.local/e2e-d1` directory and never resets your development data.
 
 If you change the web port, update `APP_ORIGIN` in `.dev.vars` and `wrangler.toml`, and the Vite port in `apps/web/vite.config.ts`. `API_PROXY_PORT` can override the local proxy target port. Do not run a second server on occupied ports.
 
 ## Accounts and the admin monitor
 
-Choose **Create an account** on the sign-in screen to register with your name, email, and a password of 12–128 characters. Emails are trimmed and normalized to lowercase. Every new account receives standard categories and an empty private workspace. The server scopes financial reads, writes, reports, exports, imports, and session revocation to the signed-in user. Browser query caches are also keyed by user and cleared on sign-out and sign-in.
+Sign-in and registration start with the same mobile number form. The API normalizes local and +91 formats. After verification, returning users go directly to their workspace. New users choose a name to create a private workspace with standard categories. Each user has separate financial records, imports, exports and sessions. Browser query caches are keyed by user and cleared when switching accounts.
 
-The administrator sees **Admin monitor** in the sidebar (or the mobile **More** menu). It lists registered users with name, login email, role, joined date, last sign-in, and unexpired session counts. Search, pagination, refresh, and 30-second updates are available. A session count is not a live online indicator. This first version provides a read-only user list; administrator access does not grant access to another user's financial records. Role changes, account deletion, and user suspension are not exposed.
+The administrator sees **Admin monitor** in the sidebar (or the mobile **More** menu). It lists registered users with name, mobile number, role, joined date, last sign-in, and unexpired session counts. Search, pagination, refresh, and 30-second updates are available. A session count is not a live online indicator. This first version provides a read-only user list; administrator access does not grant access to another user's financial records. Role changes, account deletion, and user suspension are not exposed.
 
 ## Guided entry on mobile
 
@@ -164,7 +164,7 @@ The lender plan and its collections appear in account activity and stay outside 
 
 **Loans → Bank & lender loans** tracks borrowing from banks, credit unions, businesses and other lenders with interest, EMI schedules and prepayments. **Lent & borrowed → People & businesses** tracks principal lent or borrowed in either direction. A counterparty does not have to be a friend or a Folio user.
 
-Choose **With a connection** for mutual confirmation using an accepted Folio connection. A request opened from a connection already displays the selected person; there is no second name/email search. Choose **Private record** to manage a person or business yourself with a name and optional contact reference. No connection, account for the counterparty, invitation or approval is created. Private records are visible only to their owner, even if the counterparty later registers or connects. Do not add the same payment again as a shared or bank loan.
+Choose **With a connection** for mutual confirmation using an accepted Folio connection. A request opened from a connection already displays the selected person; there is no second name or mobile number search. Choose **Private record** to manage a person or business yourself with a name and optional contact reference. No connection, account for the counterparty, invitation or approval is created. Private records are visible only to their owner, even if the counterparty later registers or connects. Do not add the same payment again as a shared or bank loan.
 
 Account pickers in loan forms offer **Create account** in a separate tab and **Refresh accounts** within the search field, matching the full transaction form. Refresh preserves the draft and selection. Archived, unavailable or incompatible accounts cannot be submitted; select another eligible account after refreshing.
 
@@ -176,24 +176,42 @@ Private corrections apply immediately, undoing the latest uncorrected repayment 
 
 Apply migration `0006_connections_personal_loans.sql` with `npm run db:migrate:local` before starting the updated API. Existing bank loans/EMIs remain separate from interest-free personal loans.
 
-1. Open **Connections**, search using a friend's full registered email, and send a connection request. Only its recipient can accept or reject it. A declined requester cannot resend, including by blocking/unblocking; the recipient can initiate a new connection. Requests can be cancelled, connections removed, and people blocked/unblocked. Searching does not expose a public member directory, account details, balances, roles or online status.
+1. Open **Connections**, search using a friend's full registered mobile number, and send a connection request. Only its recipient can accept or reject it. A declined requester cannot resend, including by blocking/unblocking; the recipient can initiate a new connection. Requests can be cancelled, connections removed, and people blocked/unblocked. Searching does not expose a public member directory, account details, balances, roles or online status.
 2. After the connection is accepted, select **Request loan**. Choose whether you lent or borrowed, an active bank/savings/cash account, amount, actual payment date, optional due date, and shared note. Both workspaces must use the same currency. The other person accepts or rejects; accepting requires selecting their own account. **Only confirmation posts the two account entries atomically. Pending/rejected/cancelled requests have no financial effect.** Folio records money that has already moved; it does not send payments or schedule future transfers. Do not also record the principal as an ordinary income/expense transaction.
 3. Either participant can propose a partial or full repayment and select their own account. The other confirms the actual payment and chooses their own account, which can differ from the original account. Only one repayment/correction can be pending per loan. Overpayments, future payment dates, and repayments before the latest confirmed payment date are rejected; future due dates are allowed. Settled loans remain visible, and overdue means an agreed due date has passed with principal outstanding.
 4. Recording mistakes use **Correct latest repayment** or **Correct loan payment**. The other participant approves or rejects. Approval appends inverse entries in the original accounts on the original payment date, retaining the original event and reason. Undo confirmed repayments from newest to oldest before correcting the original loan. Corrections do not send money or forgive debt. Shared entries cannot be edited/deleted through normal Transactions actions or imports.
 
 Principal movements appear in transaction/account histories and CSV exports, with their own filters. Money lent adds a receivable; money borrowed adds a liability. Principal repayments reduce those amounts. Net worth includes both, while income, spending, budgets and savings-rate calculations exclude principal. Available account cash remains separate from money owed to you. Negative account balances follow the existing ledger behavior; this is a record of payments rather than a payment authorization system.
 
-Removing/blocking a connection cancels pending initial loan requests and prevents new loans. Confirmed loans, repayments and mutual corrections remain available so an existing debt can be settled. Only the two participants can view a shared loan, and each sees only their own selected accounts. Request badges and remote changes refresh every ten seconds while the app is open. No emails, SMS, contact-book uploads or external notifications are sent. Search and new requests have per-user rate limits; IDs/replays, ownership, account currency/type, accepted connections and repayment allocation are guarded on the server and in D1 transactions/triggers.
+Removing/blocking a connection cancels pending initial loan requests and prevents new loans. Confirmed loans, repayments and mutual corrections remain available so an existing debt can be settled. Only the two participants can view a shared loan, and each sees only their own selected accounts. Request badges and remote changes refresh every ten seconds while the app is open. Connections use in-app requests. No contacts are uploaded and no invitations are sent by SMS. Other users see only the last four digits in connections and shared loan history. Search and new requests have per-user rate limits; IDs/replays, ownership, account currency/type, accepted connections and repayment allocation are guarded on the server and in D1 transactions/triggers.
 
 Shared history locks its accounts' type/currency and the workspace currency, including after settlement/correction. Accounts can be archived, but new payments require an active account. Connections/shared agreements are retained on the original server; private JSON imports cannot rewrite them. Replacing a private backup must retain accounts referenced by shared history/pending requests. Older backups preserve newer shared events. A backup containing shared entries from another workspace/server is rejected rather than silently losing those balances. JSON/CSV exports include the user's own loan postings, without the other participant's bank details.
 
-## Existing owner after the multi-user upgrade
+## Moving existing workspaces to mobile sign-in
 
-Migration `0003_multi_user.sql` keeps the original owner as user 1 and grants that account the administrator role. Its password hash, active sessions, finance records, and public record IDs are preserved. An existing session opens **Finish your account**; otherwise choose **Existing owner? Sign in with your password**, then choose your name and login email. After completion, use email and password for future sign-ins. Registration opens only once the owner has chosen an email, so a new signup cannot reserve it first. There is no default admin password or hard-coded owner email.
+Apply `0015_mobile_otp.sql` with `npm run db:migrate:local`. Back up D1 before upgrading. User IDs, roles, connections, private records and shared agreements stay in place. A mobile number can belong to only one workspace. Folio never guesses a login number from names, contacts or bank details.
 
-The migration copies the legacy authentication rows into replacement tables before dropping the old tables. All existing finance rows receive owner ID 1. New workspaces use internal ID namespaces and database ownership/reference guards, allowing the same portable backup IDs to exist in multiple accounts without overwriting other users. The JSON backup format remains version 1 and contains only the exporting user's finance data.
+- **Still signed in** — Open Folio on the signed-in browser or app. Use **Link your mobile**, enter your number and verify the OTP. Only the session that requested this code may complete the link. The first successful link signs out all old sessions and issues a fresh one. Until then, the old session can only link a number or sign out.
+- **Signed out everywhere** — Have the database operator verify ownership independently before reserving the number. For development run `npm run mobile:reserve:local` and select the correct local workspace. Then sign in normally and verify the OTP. A prompt for a new workspace name means the number has no linked or reserved account. Stop there if you expected existing records.
+- **Production operator** — After verifying ownership and checking the user ID against a private backup, reserve an unclaimed number in D1 with the guarded statement below. Replace both placeholders with the confirmed ten digits and numeric ID. Check that exactly one ID was returned. No public API can choose another user's ID. Do not assign a number based solely on a support request or to an existing verified account.
 
-Before the production merge, keep a private D1 backup using the documented export command below. Applying the migration and deploying the new API are sequential operations; the previous API can briefly reject finance reads after ownership columns are added and before the new API is live. After additional users exist, use a forward fix rather than rolling back to single-user code, which does not enforce workspace ownership. Feature branches run CI through pull requests; merging into `main` runs the production migration and deployment.
+```sql
+UPDATE users SET mobile = '<ten digits>'
+WHERE id = <confirmed user ID> AND mobile IS NULL AND mobile_verified_at IS NULL
+RETURNING id;
+```
+
+The older shared database schema requires values in legacy credential columns. On enrollment Folio replaces those values with a random non-address and an empty, unusable hash. Old credentials for users awaiting enrollment are never accepted by this API. Coordinate both Workers before enrollment because the previous application cannot sign in a linked user.
+
+## SMS setup and deployment
+
+Use an SMS template from [Fast2SMS Smart OTP](https://www.fast2sms.com/otp-sms) with a single OTP and a five-minute expiry. The API sends the ten-digit number and a random code to the [send endpoint](https://docs.fast2sms.com/reference/send-otp). Folio verifies the code in D1. SMS delivery is a paid provider operation. No SMS inbox permission is needed.
+
+1. On each Worker set `FAST2SMS_API_KEY` and `FAST2SMS_OTP_ID` as Cloudflare secrets. Keep the existing independent `SESSION_SECRET` values to preserve signed sessions. For a brand-new production database only, also set `FOLIO_OWNER_MOBILE` to the intended administrator's ten-digit number before first registration. Never expose these values in Vite or commit them to Git.
+2. Back up the shared database. Coordinate the releases of both sites and the account reservations. The main workflow applies pending migrations. The Smart workflow **checks** for the mobile schema and does not apply it. Both workflows check for the required secret names before publishing. With missing credentials, production OTP requests fail closed.
+3. Update installed clients, verify delivery with a controlled number, link the existing owner on a signed-in device and check the workspace before inviting other users to sign in. Only the latest code for a number works across the two sites. Use it on the site that requested it.
+
+For local SMS testing, set both provider values in the private `apps/api/.dev.vars` and restart the Worker. Without them the development Worker on localhost prints a temporary code to its terminal. Reserve `OTP_MODE=test` for disposable loopback tests, which return a generated test code to the test runner. Production ignores this mode.
 
 ## What you can do
 
@@ -206,7 +224,7 @@ Before the production merge, keep a private D1 backup using the documented expor
 - **Goals:** target amount/date, a linked savings account or dated manual contributions, progress and monthly saving estimate. Contributions have removable history.
 - **Budgets:** one monthly limit per expense category, progress, remaining allowance, and over-budget indicators.
 - **Reports:** monthly/yearly income, expenses, net savings, category breakdowns, charts and date-filtered CSV exports.
-- **Settings:** system/light/dark theme; one saved currency for your whole workspace; change password; log out everywhere; create private categories, rename them, delete unused ones, and archive or restore categories with history; JSON backups and CSV imports. Categories referenced by transactions or budgets cannot be deleted.
+- **Settings:** system/light/dark theme; one saved currency for your whole workspace; log out everywhere; create private categories, rename them, delete unused ones, and archive or restore categories with history; JSON backups and CSV imports. Categories referenced by transactions or budgets cannot be deleted.
 
 The UI includes loading/error/empty states, labeled controls, keyboard-operable native dialogs, destructive-action confirmations, a desktop sidebar, and mobile bottom navigation. There are no external fonts or image dependencies.
 
@@ -227,19 +245,19 @@ The UI includes loading/error/empty states, labeled controls, keyboard-operable 
 
 ## Security and offline behavior
 
-- First-run setup reserves user ID 1 for the owner, including under concurrent requests. Public registration always creates an ordinary user and cannot choose a role. Passwords use salted WebCrypto PBKDF2-SHA-256: six sequential, domain-separated 100,000-iteration rounds. This keeps each call within Workers' per-call PBKDF2 limit while requiring 600,000 rounds of sequential PBKDF2 work. Hashes store their algorithm/cost and per-password 24-byte random salt.
-- Opaque random session tokens are HMAC signed; only SHA-256 token hashes are stored in D1. Production uses a `__Host-` HttpOnly, Secure, SameSite=Strict cookie with no Domain attribute. Local HTTP development deliberately omits Secure. Sessions slide for seven days, refresh at most hourly, and have a hard 30-day maximum. Logout, logout everywhere, expiry, and password changes revoke sessions server-side.
-- Five invalid sign-ins in a 15-minute window lock that email/IP pair for 15 minutes. A separate IP budget limits attempts across email addresses; registration is limited to five attempts per IP per 15 minutes. Password-change failures are limited per user/IP pair. D1 stores attempts, never raw IPs or passwords.
-- All routes except status/setup/login/registration require a session, including export/import and mutations under `/auth`. Writes require JSON plus `X-Finance-Client: web`; supplied Origins must exactly match `APP_ORIGIN`. Cross-origin access is not enabled.
+- The owner has ID 1. Public registrations receive the user role. The API rejects extra authentication fields, including a client-supplied role. A verified new number receives a single-use registration ticket valid for five minutes.
+- Opaque random session tokens are HMAC signed; only SHA-256 token hashes are stored in D1. Production uses a `__Host-` HttpOnly, Secure, SameSite=Strict cookie with no Domain attribute. Local HTTP development deliberately omits Secure. Sessions slide for seven days, refresh at most hourly, and have a hard 30-day maximum. Logout, logout everywhere, expiry and mobile enrollment revoke sessions server-side.
+- Six-digit codes expire after five minutes and are consumed atomically. D1 stores keyed digests of codes and tickets. Five incorrect guesses lock the number for 15 minutes, including across resends. Resends require a 60-second wait while a code is pending. In 15 minutes the API allows five sends per number, 20 requests per IP and 60 verification attempts per IP. IP rate-limit keys are derived using HMAC.
+- All routes except status, OTP request, OTP verification and registration require a session, including export/import and mutations under `/auth`. Writes require JSON plus `X-Finance-Client: web`; supplied Origins must exactly match `APP_ORIGIN`. Cross-origin access is not enabled.
 - API responses and exports use `Cache-Control: no-store`. Static Pages headers provide CSP, nosniff, frame denial, referrer policy, and disabled camera/microphone/geolocation. The Worker provides defensive API headers and production HSTS. There is no request/body/financial-data logger in app code. The local wrapper disables Wrangler telemetry and discards its inspector debug log through a `/dev/null` symlink, because Wrangler can otherwise record D1 responses.
 - The service worker precaches only the app shell/assets. It neither caches API responses nor queues financial writes. Already-loaded data remains readable while offline, with a banner and blocked writes. Reloading offline shows the shell and a connect-to-sign-in message; financial records are not persisted in browser storage. Theme preference is the only localStorage entry.
 - Production HTTPS is required for Android installation and Secure cookies. After the first online visit, use Chrome's **Install app** action. The manifest includes standalone display, theme/background colors, and 192/512/maskable PNG icons. Updates prompt before reloading.
 
-Email addresses are login identifiers; this version sends neither verification emails nor password-reset emails. There is no external identity provider, shared financial workspace, or recovery backdoor. Keep your password and backups safe. If the password is lost, the database owner must back up the database and perform an explicit administrative credential reset; importing a finance backup into a fresh workspace does not restore the old password.
+Signing in depends on control of the linked phone number. Keep your SIM and backups secure. A finance backup cannot change the login number or transfer account ownership.
 
 ## Backups and imports
 
-Export JSON from Settings weekly and before major edits. Store several dated copies in a private/encrypted location you control. These files are **unencrypted** and include financial information; passwords, sessions, and login-attempt records are excluded.
+Export JSON from Settings weekly and before major edits. Store several dated copies in a private/encrypted location you control. These files are **unencrypted** and include financial information; sign-in details, sessions, and login-attempt records are excluded.
 
 For a restore drill, import into a separate local workspace first and check totals and representative records. Never reset the only copy of your real data. Database-level backup/restore is independent of the app export, so use D1's native recovery/export facilities as an additional production safeguard.
 
@@ -275,7 +293,7 @@ npm run build         # type check and production web/PWA build
 npm run format        # apply consistent formatting
 ```
 
-E2E runs on ports **5174/8788**, resets only `.local/e2e-d1`, and creates a disposable test password. It verifies first-run setup/login, account creation, income/expense/balance, loan schedule/prepayment, investment buy/valuation/return, JSON round trip, CSV mapping, mobile navigation, themes, goals, and offline shell. Chrome runs headlessly with `--no-sandbox` for container compatibility; remove that launch argument on a workstation that supports Chrome's sandbox. Playwright traces/screenshots contain disposable test records and are gitignored.
+E2E runs on ports **5174/8788**, resets only `.local/e2e-d1`, and uses disposable numbers and generated codes. It verifies first-run setup/login, account creation, income/expense/balance, loan schedule/prepayment, investment buy/valuation/return, JSON round trip, CSV mapping, mobile navigation, themes, goals, and offline shell. Chrome runs headlessly with `--no-sandbox` for container compatibility; remove that launch argument on a workstation that supports Chrome's sandbox. Playwright traces/screenshots contain disposable test records and are gitignored.
 
 The production frontend output is `apps/web/dist`, including `manifest.webmanifest`, `sw.js`, Workbox, local icons and bundled assets. Serve that output for PWA verification; development mode deliberately does not install a service worker. For a local production preview while the local API is running:
 
@@ -286,7 +304,7 @@ npm run preview -w apps/web
 
 Verified locally on **21 October 2026** with Node 25.9.0, npm 11.12.1 and headless Chrome:
 
-- Local D1 migrations and realistic demo seed completed; the Vite/Worker dev servers returned HTTP 200. Development data retains first-run password setup for you.
+- Local D1 migrations and realistic demo seed completed; the Vite/Worker dev servers returned HTTP 200. Development data retains first-run account setup for you.
 - **33 unit/API tests passed**, including a 4,500-transaction backup round trip and concurrent loan-overpayment rollback.
 - **7 Playwright tests passed** against the production build, covering all workflows listed above plus budget warnings and monthly/yearly reports.
 - ESLint, Prettier, TypeScript and the production build passed. The manifest, service worker, bundled Workbox and all icon sizes were generated.
@@ -300,7 +318,7 @@ No real Cloudflare account, production route, remote D1 migration or deployment 
 ```text
 apps/api/src/           Express 5 app, Worker entry point, authentication, accounting/report logic
 apps/api/migrations/    Ordered SQL schema and concurrency guard
-apps/api/tests/         Supertest HTTP tests with Miniflare D1 and password tests
+apps/api/tests/         Supertest HTTP tests with Miniflare D1 and OTP tests
 apps/api/wrangler.toml  Local binding plus clearly marked production placeholders
 apps/web/src/           React routes, forms, charts, navigation, offline UI
 apps/web/public/        PWA icons, Pages security headers, SPA redirects
@@ -317,7 +335,7 @@ All paths below are under `/api/v1`. JSON errors are `{error:{code,message,detai
 
 | Resource       | Routes                                                                                                                                                                                                                                            |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth           | `GET /auth/status`; `POST /auth/setup`, `/auth/register`, `/auth/login`, `/auth/profile` (legacy owner), `/auth/logout`, `/auth/logout-all`, `/auth/password`                                                                                     |
+| Auth           | `GET /auth/status`, `POST /auth/otp/request` with `{mobile}`, `POST /auth/otp/verify` with `{mobile,challenge_id,code}`, `POST /auth/register` with `{mobile,ticket,name}` for new users, `POST /auth/logout`, `POST /auth/logout-all`            |
 | Accounts       | `GET/POST /accounts`; `GET/PUT/DELETE /accounts/:id`                                                                                                                                                                                              |
 | Categories     | `GET/POST /categories`; `PUT/DELETE /categories/:id`                                                                                                                                                                                              |
 | Transactions   | `GET/POST /transactions`; `PUT/DELETE /transactions/:id`; filters `from,to,account_id,category_id,type,search`                                                                                                                                    |
@@ -329,7 +347,7 @@ All paths below are under `/api/v1`. JSON errors are `{error:{code,message,detai
 | Portability    | `GET /export`, `/export/transactions.csv`; `POST /import`, `/import/csv`                                                                                                                                                                          |
 | Admin          | `GET /admin/users?search=&page=1&limit=20` (administrator only; account metadata and active-session counts)                                                                                                                                       |
 | Workspace      | `GET /snapshot` returns the credential-free finance dataset used by the signed-in user                                                                                                                                                            |
-| Connections    | `GET /people/search?email=`, `GET/POST /connections`, `POST /connections/:id/{accept,reject,cancel,remove,block,unblock}`; `GET /social/activity`                                                                                                 |
+| Connections    | `POST /people/search` with `{mobile}`, `GET/POST /connections`, `POST /connections/:id/{accept,reject,cancel,remove,block,unblock}`; `GET /social/activity`                                                                                       |
 | Personal loans | `GET/POST /personal-loans`, `GET /personal-loans/:id`, `POST /personal-loans/:id/{accept,reject,cancel,repayments,corrections}`; repayment/correction decisions at `/personal-loans/:id/{repayments,corrections}/:eventId/{accept,reject,cancel}` |
 
 The snapshot and report implementation loads the bounded personal dataset in a D1 batch for consistent calculations. List responses are paginated, but filtering occurs in the Worker. This favors auditable shared arithmetic over high-volume/server-side analytics. Very large datasets may reach Workers free-tier CPU/memory/read quotas before schema limits. There is no paid plan requirement or automatic paid resource creation.
@@ -340,13 +358,13 @@ The snapshot and report implementation loads the bounded personal dataset in a D
 
 [GitHub Actions](https://github.com/GuruRaj0305/fin-man/actions/workflows/ci-cd.yml) validates every push to `main` and pull request targeting `main`. It installs locked dependencies with Node 22, runs lint/format checks, all unit/API tests, the production build, and Chromium end-to-end tests against an isolated local database. Pull requests run without production credentials.
 
-After validation, a push to `main` deploys the verified frontend artifact and matching API source to the existing Cloudflare account. The workflow applies pending D1 migrations, deploys `folio-finance-api`, and deploys the `folio-finance` Pages project on its production `main` branch. It checks the live home page, PWA manifest, service worker, authentication status, and unauthenticated accounts response at **https://fin.gururajhr.in**. It neither signs in nor changes financial records during those checks.
+After validation, a push to `main` deploys the verified frontend artifact and matching API source to the existing Cloudflare account. The workflow checks the [SMS configuration](#sms-setup-and-deployment), applies pending D1 migrations, deploys `folio-finance-api`, and deploys the `folio-finance` Pages project on its production `main` branch. It checks the live home page, PWA manifest, service worker, authentication status, and unauthenticated accounts response at **https://fin.gururajhr.in**. It neither signs in nor changes financial records during those checks.
 
 One-time repository settings:
 
 1. Add the GitHub Actions **secret** `CLOUDFLARE_API_TOKEN`. Create a custom Cloudflare API token restricted to account `fc65d3b2976d5bfd2111ba4aa7c38d73`, with **Account Settings: Read**, **Cloudflare Pages: Edit**, **Workers Scripts: Edit**, and **D1: Edit**. Store it through the repository's Actions settings or the hidden prompt from `gh secret set CLOUDFLARE_API_TOKEN --repo GuruRaj0305/fin-man`; never commit it.
 2. Add the GitHub Actions **variable** `CLOUDFLARE_ACCOUNT_ID` with value `fc65d3b2976d5bfd2111ba4aa7c38d73`.
-3. Keep the existing Cloudflare Worker `SESSION_SECRET` in Cloudflare's secret store. CI does not need its value, and ordinary Worker deployments preserve it.
+3. Configure the two Fast2SMS secrets and keep the existing Cloudflare Worker `SESSION_SECRET` in Cloudflare's secret store. CI does not need its value, and ordinary Worker deployments preserve it.
 
 Production deployments use the GitHub `production` environment and run one at a time without cancelling an active migration/deployment. An older run skips deployment if a newer `main` commit exists when its deployment starts. The workflow can also be started from **Actions → CI and production deployment → Run workflow**, choosing `main`.
 
@@ -367,7 +385,7 @@ Deployment completed on **21 October 2026**:
 - Both SQL migrations applied remotely. A read-only `sqlite_master` query confirmed all application tables. No demo or reset script ran remotely.
 - Production build, TypeScript, ESLint and Prettier passed; **35 unit/API/proxy tests passed**.
 - Anonymous curl smoke checks: `/`, `/manifest.webmanifest`, `/sw.js`, and `/api/v1/auth/status` returned **200**; `/api/v1/accounts` returned **401** with the expected JSON error. The manifest is standalone and the service worker includes its precache.
-- First-run status remained `needs_setup=true`, `authenticated=false`. No production login password or session was created.
+- First-run status remained `needs_setup=true`, `authenticated=false`. No production account or session was created.
 - `fin.gururajhr.in` is registered as a Pages custom domain. After redeployment, Cloudflare reports **pending** validation and verification with **CNAME record not set**. The logged-in account still does not list a `gururajhr.in` zone; no DNS records were changed. Follow the custom-domain instructions below. Password setup and browser writes are configured for **https://fin.gururajhr.in**.
 - The custom-domain update preserved the existing production origin, host-only Secure/HttpOnly/SameSite=Strict cookies, and relative API path. TypeScript and the production/PWA build passed again, and both the API Worker and Pages frontend were redeployed successfully.
 
@@ -377,7 +395,7 @@ The D1 placeholder was replaced in the single existing binding, following the re
 - D1 database: **folio-finance**, bound as **DB**. The original placeholder in the single existing binding has been replaced with the actual production resource identifier, following this README's original replacement convention. The identifier is not a secret; no credentials belong in the configuration.
 - Pages project: **folio-finance**, configured in `apps/web/wrangler.toml`, output `apps/web/dist`, production branch **main**.
 - Production origin: **https://fin.gururajhr.in**, with `ENVIRONMENT=production`. The frontend API base remains the relative path **/api/v1**. Session cookies are `__Host-folio_session`, Secure, HttpOnly, SameSite=Strict, Path `/`, with no Domain.
-- Required secret: **SESSION_SECRET**, stored only in the API Worker's secret store. It must be independently generated and piped to `wrangler secret put`; do not reuse development values or store the production value in local files.
+- Required Worker secrets are **SESSION_SECRET**, **FAST2SMS_API_KEY** and **FAST2SMS_OTP_ID**. See [SMS setup and deployment](#sms-setup-and-deployment) for first-run configuration.
 - Future Pages preview branches intentionally have **no API service binding**, so they cannot use production financial records. Configure an isolated staging API before enabling preview functionality.
 
 Local development continues to use `apps/api/.dev.vars` and `--local`. Updating the D1 resource ID changes the local binding identity; retain a backup of any existing local records before changing local database configuration. The production migration process never uploads the local demo database.
@@ -400,7 +418,7 @@ cd ../web
 npx wrangler pages deploy dist --project-name folio-finance --branch main
 ```
 
-Never run `db:seed:local`, `db:reset:local`, or demo SQL against a remote database. The migrations include only schema, indexes, a loan-payment guard, and the required default categories. They do not set a login password.
+Never run `db:seed:local`, `db:reset:local`, or demo SQL against a remote database. The migrations include only schema, indexes, a loan-payment guard, and the required default categories. They do not link any mobile numbers.
 
 ### Finish fin.gururajhr.in DNS validation
 
@@ -410,11 +428,11 @@ The hostname has already been registered with the `folio-finance` Pages project 
 2. Switch to the Cloudflare account that manages the active **gururajhr.in** zone, then open **DNS → Records → Add record**.
 3. Add a **CNAME** with name **fin** and target **folio-finance.pages.dev**, unless the Pages dashboard returns a different canonical target. Do not overwrite an existing record without reviewing its purpose. If it conflicts, resolve it yourself before continuing. For external authoritative DNS, add the equivalent record there instead.
 4. Wait for the Pages custom domain and its HTTPS certificate to show **Active**, then verify the home page, `/manifest.webmanifest`, `/sw.js`, `/api/v1/auth/status`, and an unauthenticated `/api/v1/accounts` response (401).
-5. Open **https://fin.gururajhr.in** and set your own password on the first-run screen. No deployment command creates your password.
+5. Open **https://fin.gururajhr.in** and verify the configured owner number for a new installation, or link your existing account.
 
 Because this is a **subdomain** on Pages and `/api/*` uses a service binding, `gururajhr.in` does **not** first have to become an active Cloudflare DNS zone. External DNS with the correct CNAME is supported. An apex Pages domain or the previous optional Worker-route approach would require the corresponding Cloudflare zone setup. See [Cloudflare's custom-domain instructions](https://developers.cloudflare.com/pages/configuration/custom-domains/) and [Pages service bindings](https://developers.cloudflare.com/pages/functions/bindings/).
 
-The `*.pages.dev` deployment can serve the shell and read-only authentication checks, but browser writes intentionally require the configured custom origin. Use **fin.gururajhr.in** for password setup and normal use; do not weaken the origin check for a preview URL.
+The `*.pages.dev` deployment can serve the shell and read-only authentication checks, but browser writes intentionally require the configured custom origin. Use **fin.gururajhr.in** for mobile verification and normal use; do not weaken the origin check for a preview URL.
 
 ### Remote database backup
 

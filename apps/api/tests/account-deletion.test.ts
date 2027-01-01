@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 async function setup() {
   const user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   const bank = (name: string, type = 'bank') =>
     user.data<Account>('/accounts', 'POST', { name, type });
   return { user, bank };

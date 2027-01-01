@@ -1,5 +1,6 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
-import type { AuthStatus, Dataset } from '@folio/shared';
+import type { Dataset } from '@folio/shared';
 
 test('group two EMI plans, carry forward a financed balance and record a statement split on mobile', async ({
   page,
@@ -11,12 +12,7 @@ test('group two EMI plans, carry forward a financed balance and record a stateme
     });
     expect(r.ok(), await r.text()).toBe(true);
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Plans',
-    email: 'plans-' + Date.now() + '@example.test',
-    password: 'flexible loans test password',
-  });
+  await newWorkspace(page, 'Plans');
   await post('/accounts', { type: 'bank', name: 'Salary', opening_balance: 5000000 });
   const snapshot = async (): Promise<Dataset> =>
     (await page.request.get('/api/v1/snapshot')).json();

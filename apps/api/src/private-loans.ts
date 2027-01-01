@@ -47,7 +47,7 @@ export async function privateRecords(db: D1Database, userId: number) {
 }
 export function privateLoanViews(
   data: Pick<Dataset, (typeof privateTables)[number]>,
-  user: Pick<User, 'id' | 'name' | 'email'>,
+  user: Pick<User, 'id' | 'name' | 'mobile'>,
   today: string,
 ): PersonalLoan[] {
   return data.private_loans.map((loan) => {
@@ -55,8 +55,8 @@ export function privateLoanViews(
       .filter((p) => p.loan_id === loan.id)
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     const repaid = payments.filter((p) => !p.reversed).reduce((n, p) => n + p.amount, 0);
-    const own = { id: user.id, name: user.name, email: user.email },
-      other = { id: null, name: loan.counterparty_name, email: null },
+    const own = { id: user.id, name: user.name, mobile: user.mobile },
+      other = { id: null, name: loan.counterparty_name, mobile: null },
       outstanding = loan.status === 'accepted' ? loan.amount - repaid : 0;
     return {
       tracking: 'private',
@@ -109,7 +109,7 @@ export function privateLoanViews(
 }
 export async function getPrivateLoans(
   db: D1Database,
-  user: Pick<User, 'id' | 'name' | 'email'>,
+  user: Pick<User, 'id' | 'name' | 'mobile'>,
   today: string,
 ) {
   return privateLoanViews(await privateRecords(db, user.id), user, today);

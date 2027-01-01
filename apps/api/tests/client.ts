@@ -1,23 +1,43 @@
 import { expect } from 'vitest';
+import type { OtpChallenge, OtpResult } from '@folio/shared';
 import { request } from './http';
 
 export const testSecret = 'multi-user-test-secret-at-least-thirty-two-characters';
 export const ownerCredentials = {
   name: 'Original Owner',
-  email: 'owner@example.test',
-  password: 'a private owner password',
+  mobile: '9000000001',
 };
 export const memberCredentials = {
   name: 'New Member',
-  email: 'member@example.test',
-  password: 'a private member password',
+  mobile: '9000000002',
 };
 
+let nextNumber = 8100000000;
+export function uniqueMobile() {
+  return String(++nextNumber);
+}
 export function client(db: D1Database, initialCookie = '', timeZone = 'UTC') {
   let cookie = initialCookie;
   return {
     get cookie() {
       return cookie;
+    },
+    async challenge(mobile: string) {
+      const issued = await this.data<OtpChallenge & { test_code: string }>(
+        '/auth/otp/request',
+        'POST',
+        { mobile },
+      );
+      return { mobile, challenge_id: issued.challenge_id, code: issued.test_code };
+    },
+    async signIn({ mobile, name }: typeof ownerCredentials) {
+      const result = await this.data<OtpResult>(
+        '/auth/otp/verify',
+        'POST',
+        await this.challenge(mobile),
+      );
+      if ('ticket' in result)
+        await this.data('/auth/register', 'POST', { mobile, name, ticket: result.ticket });
     },
     async request(path: string, method = 'GET', body?: unknown) {
       const response = await request(
@@ -38,6 +58,7 @@ export function client(db: D1Database, initialCookie = '', timeZone = 'UTC') {
           SESSION_SECRET: testSecret,
           APP_ORIGIN: 'http://localhost:5173',
           ENVIRONMENT: 'development',
+          OTP_MODE: 'test',
         },
       );
       const set = response.headers.get('set-cookie');

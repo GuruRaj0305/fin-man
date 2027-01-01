@@ -38,8 +38,8 @@ beforeEach(async () => {
   vi.setSystemTime(new Date(date + 'T12:00:00Z'));
   owner = client(db);
   friend = client(db);
-  await owner.data('/auth/setup', 'POST', ownerCredentials);
-  await friend.data('/auth/register', 'POST', memberCredentials);
+  await owner.signIn(ownerCredentials);
+  await friend.signIn(memberCredentials);
   bank = await owner.data<Account>('/accounts', 'POST', {
     type: 'bank',
     name: 'Private bank',

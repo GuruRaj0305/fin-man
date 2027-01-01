@@ -304,26 +304,39 @@ export const budgetInput = z
   .object({ category_id: idSchema, month: monthSchema, amount: positiveMinor })
   .strict();
 export const budgetSchema = budgetInput.extend(base);
-export const passwordSchema = z.string().min(12, 'Use at least 12 characters').max(128);
-export const authInput = z.object({ password: passwordSchema }).strict();
-export const emailSchema = z.string().trim().toLowerCase().email().max(254);
-export const profileInput = z.object({ name: text, email: emailSchema }).strict();
-export const registrationInput = profileInput.extend({ password: passwordSchema }).strict();
-export const loginInput = z
-  .object({ email: emailSchema.optional(), password: passwordSchema })
-  .strict();
+// Store Indian mobile numbers in one canonical local format, including for search.
+export const mobileSchema = z
+  .string()
+  .trim()
+  .max(24)
+  .transform((value) => value.replace(/[ -]/g, '').replace(/^(?:\+?91|0)(?=[6-9]\d{9}$)/, ''))
+  .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number.'));
+export const otpRequestInput = z.object({ mobile: mobileSchema }).strict();
+export const otpVerifyInput = otpRequestInput.extend({
+  challenge_id: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/),
+});
+export const registrationInput = otpRequestInput.extend({
+  name: text,
+  ticket: z.string().uuid(),
+});
+export type OtpChallenge = {
+  challenge_id: string;
+  resend_after: number;
+  expires_in: number;
+  delivery: 'sms' | 'console' | 'test';
+};
+export type OtpResult = { ok: true } | { ticket: string };
 export type User = {
   id: number;
   name: string;
-  email: string | null;
+  mobile: string | null;
   role: 'admin' | 'user';
   created_at: string;
   last_login_at: string | null;
 };
 export type AuthStatus = {
   needs_setup: boolean;
-  legacy_owner: boolean;
-  registration_open: boolean;
   authenticated: boolean;
   user: User | null;
 };
@@ -334,9 +347,6 @@ export type UserMonitor = {
   limit: number;
   stats: { users: number; admins: number; signed_in_users: number };
 };
-export const passwordChangeInput = z
-  .object({ current_password: passwordSchema, new_password: passwordSchema })
-  .strict();
 export const listQuery = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(1000).default(50),

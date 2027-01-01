@@ -1,3 +1,4 @@
+import { newWorkspace } from './auth';
 import { expect, test, type Page } from '@playwright/test';
 import type { AuthStatus, Connection, Dataset, PersonalLoan } from '@folio/shared';
 
@@ -23,11 +24,7 @@ async function post<T>(p: Page, path: string, data: unknown = {}) {
 const status = async (p: Page): Promise<AuthStatus> =>
   (await p.request.get('/api/v1/auth/status')).json();
 async function register(p: Page, name: string) {
-  await post(p, (await status(p)).needs_setup ? '/auth/setup' : '/auth/register', {
-    name,
-    email: name + '-' + Date.now() + '@example.test',
-    password: 'a private installment test password',
-  });
+  await newWorkspace(p, name);
   await post(p, '/accounts', { type: 'bank', name: name + ' account', opening_balance: 200000 });
   return (await status(p)).user!.id;
 }

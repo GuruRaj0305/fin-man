@@ -1,3 +1,4 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import type { AuthStatus, Connection } from '@folio/shared';
@@ -8,22 +9,7 @@ for (const width of [1440, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 1000 });
-    const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-    const registration = await page.request.post(
-      `/api/v1/auth/${status.needs_setup ? 'setup' : 'register'}`,
-      {
-        headers: {
-          'X-Finance-Client': 'web',
-          'CF-Connecting-IP': width === 1440 ? '192.0.2.160' : '192.0.2.161',
-        },
-        data: {
-          name: 'Jordan Lee',
-          email: `connection-layout-${width}-${Date.now()}@example.test`,
-          password: 'a private connection layout test password',
-        },
-      },
-    );
-    expect(registration.ok(), await registration.text()).toBe(true);
+    await newWorkspace(page, 'Jordan Lee');
     const auth: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json(),
       userId = auth.user!.id;
     let rows: Connection[] = [];
@@ -31,16 +17,16 @@ for (const width of [1440, 390]) {
       if (route.request().method() !== 'GET') return route.continue();
       await route.fulfill({ json: { data: rows } });
     });
-    await page.route('**/api/v1/people/search?*', async (route) => {
-      const email = new URL(route.request().url()).searchParams.get('email');
+    await page.route('**/api/v1/people/search', async (route) => {
+      const mobile = route.request().postDataJSON().mobile;
       await route.fulfill({
-        json: { data: rows.filter((c) => c.person.email === email).map((c) => c.person) },
+        json: { data: rows.filter((c) => c.person.mobile === mobile).map((c) => c.person) },
       });
     });
     await page.goto('/connections');
     await expect(page.getByRole('heading', { name: 'Your circle starts here' })).toBeVisible();
     await page.locator('.heading-actions').getByRole('button', { name: 'Find a friend' }).click();
-    await expect(page.getByLabel('Friend’s email address')).toBeFocused();
+    await expect(page.getByLabel('Friend’s mobile number')).toBeFocused();
     await mkdir('.local/qa', { recursive: true });
     await page.screenshot({
       path: `.local/qa/connections-empty-${width}.png`,
@@ -48,27 +34,22 @@ for (const width of [1440, 390]) {
       animations: 'disabled',
     });
     const fixtures = [
-      ['accepted', 'Maya Patel', 'maya@example.test', false],
-      [
-        'accepted',
-        'Alexandria Verylongfamilyname-Williams',
-        'alexandria.verylongaddress@example.test',
-        false,
-      ],
-      ['pending', 'Sam Rivera', 'sam@example.test', true],
-      ['pending', 'Noah Chen', 'noah@example.test', false],
-      ['blocked', 'Taylor Morgan', 'taylor@example.test', false],
-      ['rejected', 'Ari Singh', 'ari@example.test', false],
-      ['removed', 'Casey Park', 'casey@example.test', true],
-      ['cancelled', 'Robin James', 'robin@example.test', false],
+      ['accepted', 'Maya Patel', '9000000001', false],
+      ['accepted', 'Alexandria Verylongfamilyname-Williams', '9000000002', false],
+      ['pending', 'Sam Rivera', '9000000003', true],
+      ['pending', 'Noah Chen', '9000000004', false],
+      ['blocked', 'Taylor Morgan', '9000000005', false],
+      ['rejected', 'Ari Singh', '9000000006', false],
+      ['removed', 'Casey Park', '9000000007', true],
+      ['cancelled', 'Robin James', '9000000008', false],
     ] as const;
-    rows = fixtures.map(([connectionStatus, name, email, incoming], i) => ({
+    rows = fixtures.map(([connectionStatus, name, mobile, incoming], i) => ({
       id: `connection-${i}`,
       requester_id: incoming ? userId + i + 100 : userId,
       recipient_id: incoming ? userId : userId + i + 100,
       status: connectionStatus,
       can_request: ['removed', 'cancelled'].includes(connectionStatus),
-      person: { id: userId + i + 100, name, email },
+      person: { id: userId + i + 100, name, mobile },
       created_at: '2026-11-20T10:00:00.000Z',
       updated_at: '2026-11-20T10:00:00.000Z',
     }));
@@ -98,7 +79,7 @@ for (const width of [1440, 390]) {
     await expect(dialog).not.toBeVisible();
     await connected.click();
     const filter = page.getByRole('searchbox', { name: 'Search connections' });
-    await filter.fill('MAYA@EXAMPLE');
+    await filter.fill('000001');
     await expect(
       page.getByRole('article', { name: 'Connection with Maya Patel', exact: true }),
     ).toBeVisible();
@@ -107,7 +88,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('heading', { name: 'No matching people' })).toBeVisible();
     await page.getByRole('button', { name: 'Clear search', exact: true }).click();
     await expect(page.getByRole('link', { name: 'Request loan', exact: true })).toHaveCount(2);
-    const options = page.getByRole('button', { name: 'More options for maya@example.test' });
+    const options = page.getByRole('button', { name: 'More options for Maya Patel' });
     await options.click();
     await expect(options).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Escape');
@@ -133,7 +114,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByText('Request declined', { exact: true })).toBeVisible();
     await page.keyboard.press('Home');
     await expect(connected).toHaveAttribute('aria-selected', 'true');
-    await page.getByLabel('Friend’s email address').fill('maya@example.test');
+    await page.getByLabel('Friend’s mobile number').fill('9000000001');
     await page.getByRole('button', { name: 'Find person', exact: true }).click();
     await expect(page.getByText('You’re already connected.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'View connection', exact: true }).click();

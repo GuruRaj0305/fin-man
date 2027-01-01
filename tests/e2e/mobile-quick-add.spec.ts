@@ -1,11 +1,6 @@
+import { newWorkspace } from './auth';
 import { expect, test, type Page } from '@playwright/test';
-import {
-  EXPENSE_DATE_ERROR,
-  localDate,
-  type Account,
-  type AuthStatus,
-  type Dataset,
-} from '@folio/shared';
+import { EXPENSE_DATE_ERROR, localDate, type Account, type Dataset } from '@folio/shared';
 
 const timezoneId = 'Asia/Kolkata';
 test.use({
@@ -28,12 +23,7 @@ async function workspace(page: Page) {
     expect(response.ok(), await response.text()).toBe(true);
     return response.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Mobile quick add',
-    email: 'mobile-quick-' + Date.now() + '@example.test',
-    password: 'local quick add test password',
-  });
+  await newWorkspace(page, 'Mobile quick add');
   const dialog = page.getByRole('dialog');
   const button = (name: string) => dialog.getByRole('button', { name, exact: true });
   const open = () => page.getByRole('button', { name: 'Quick add transaction' }).tap();

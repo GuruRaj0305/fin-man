@@ -20,6 +20,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "db:migrate:local": "npm run db:migrate:local -w apps/api",
+    "mobile:reserve:local": "node scripts/reserve-mobile.mjs",
     "db:seed:local": "node scripts/local-db.mjs seed",
     "db:reset:local": "node scripts/local-db.mjs reset",
     "local:init": "node scripts/init-local.mjs"

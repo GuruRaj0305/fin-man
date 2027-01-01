@@ -1,5 +1,6 @@
+import { newWorkspace } from './auth';
 import { test, expect } from '@playwright/test';
-import type { AuthStatus, Dataset } from '@folio/shared';
+import type { Dataset } from '@folio/shared';
 
 test('mobile card setup, purchase, refund and payment refresh balances and reports', async ({
   page,
@@ -11,12 +12,7 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
     });
     expect(response.ok(), await response.text()).toBe(true);
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Cards workspace',
-    email: 'cards-' + Date.now() + '@example.test',
-    password: 'local cards test password',
-  });
+  await newWorkspace(page, 'Cards workspace');
   await post('/accounts', { name: 'Salary bank', type: 'bank', opening_balance: 100000 });
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/transactions');
@@ -121,20 +117,8 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
 test('desktop account creation, quick add and ordinary transfers use the same card ledger', async ({
   page,
 }) => {
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
+  await newWorkspace(page, 'Card payments');
   const headers = { 'X-Finance-Client': 'web', 'CF-Connecting-IP': '192.0.2.196' };
-  const response = await page.request.post(
-    '/api/v1/auth/' + (status.needs_setup ? 'setup' : 'register'),
-    {
-      headers,
-      data: {
-        name: 'Card payments',
-        email: 'payments-' + Date.now() + '@example.test',
-        password: 'local payments test password',
-      },
-    },
-  );
-  expect(response.ok()).toBe(true);
   await page.request.post('/api/v1/accounts', {
     headers,
     data: { name: 'Savings', type: 'savings', opening_balance: 100000 },

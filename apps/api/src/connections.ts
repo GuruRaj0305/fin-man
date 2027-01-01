@@ -4,7 +4,7 @@ import {
   connectionInput,
   personSearch,
   positiveMinor,
-  PERSON_SEARCH_EMAIL_ERROR,
+  PERSON_SEARCH_MOBILE_ERROR,
   personalLoanInput,
   personalRepaymentInput,
   loanAcceptInput,
@@ -124,7 +124,7 @@ export function createConnectionRoutes(env: Env) {
     const result = await db.batch([
       db
         .prepare(
-          `SELECT l.*,a.name AS lender_name,a.email AS lender_email,b.name AS borrower_name,b.email AS borrower_email
+          `SELECT l.*,a.name AS lender_name,CASE WHEN a.mobile_verified_at IS NOT NULL THEN '•••• '||substr(a.mobile,-4) END AS lender_mobile,b.name AS borrower_name,CASE WHEN b.mobile_verified_at IS NOT NULL THEN '•••• '||substr(b.mobile,-4) END AS borrower_mobile
         FROM personal_loans l JOIN users a ON a.id=l.lender_id JOIN users b ON b.id=l.borrower_id
         WHERE (l.lender_id=? OR l.borrower_id=?)${restriction} ORDER BY l.created_at DESC,l.id DESC`,
         )
@@ -167,8 +167,8 @@ export function createConnectionRoutes(env: Env) {
         id: l.id,
         connection_id: l.connection_id,
         creator_id: l.creator_id,
-        lender: { id: l.lender_id, name: l.lender_name, email: l.lender_email },
-        borrower: { id: l.borrower_id, name: l.borrower_name, email: l.borrower_email },
+        lender: { id: l.lender_id, name: l.lender_name, mobile: l.lender_mobile },
+        borrower: { id: l.borrower_id, name: l.borrower_name, mobile: l.borrower_mobile },
         amount: l.amount,
         currency: l.currency,
         date: l.date,
@@ -231,11 +231,11 @@ export function createConnectionRoutes(env: Env) {
     return res.json({ ...row, today: res.locals.today });
   });
 
-  routes.get('/people/search', async (req, res) => {
-    const parsed = personSearch.safeParse(req.query);
+  routes.post('/people/search', async (req, res) => {
+    const parsed = personSearch.safeParse(req.body);
     if (!parsed.success) {
-      if (parsed.error.issues.some((issue) => issue.path[0] === 'email'))
-        throw new DomainError(PERSON_SEARCH_EMAIL_ERROR);
+      if (parsed.error.issues.some((issue) => issue.path[0] === 'mobile'))
+        throw new DomainError(PERSON_SEARCH_MOBILE_ERROR);
       throw parsed.error;
     }
     const q = parsed.data,
@@ -244,14 +244,14 @@ export function createConnectionRoutes(env: Env) {
       return res.status(429).json({
         error: { code: 'RATE_LIMIT', message: 'Too many searches. Try again in a minute.' },
       });
-    // Exact email lookup avoids exposing a searchable member directory or financial details.
+    // Exact mobile lookup avoids exposing a searchable member directory or financial details.
     const person = await db
       .prepare(
-        `SELECT u.id,u.name,u.email FROM users u WHERE u.email=? AND u.id<>?
+        `SELECT u.id,u.name,u.mobile FROM users u WHERE u.mobile=? AND u.mobile_verified_at IS NOT NULL AND u.id<>?
       AND NOT EXISTS(SELECT 1 FROM connections c WHERE c.status='blocked' AND
         ((c.requester_id=u.id AND c.recipient_id=?) OR (c.recipient_id=u.id AND c.requester_id=?)))`,
       )
-      .bind(q.email, userId, userId, userId)
+      .bind(q.mobile, userId, userId, userId)
       .first<Person>();
     return res.json({ data: person ? [person] : [] });
   });
@@ -259,13 +259,15 @@ export function createConnectionRoutes(env: Env) {
     const userId = res.locals.user.id;
     const result = await db
       .prepare(
-        `SELECT c.*,u.id AS person_id,u.name,u.email FROM connections c
+        `SELECT c.*,u.id AS person_id,u.name,
+        CASE WHEN u.mobile_verified_at IS NOT NULL THEN '•••• '||substr(u.mobile,-4)
+        ELSE 'Mobile verification pending' END AS mobile FROM connections c
       JOIN users u ON u.id=CASE WHEN c.requester_id=? THEN c.recipient_id ELSE c.requester_id END
       WHERE (c.requester_id=? OR c.recipient_id=?) AND (c.status<>'blocked' OR c.blocked_by=?)
       ORDER BY c.updated_at DESC,c.id DESC`,
       )
       .bind(userId, userId, userId, userId)
-      .all<LinkRow & { person_id: number; name: string; email: string }>();
+      .all<LinkRow & { person_id: number; name: string; mobile: string }>();
     return res.json({
       data: result.results.map((c) => ({
         id: c.id,
@@ -273,7 +275,7 @@ export function createConnectionRoutes(env: Env) {
         recipient_id: c.recipient_id,
         status: c.status,
         can_request: c.status !== 'blocked' && (!c.declined_by || c.declined_by === userId),
-        person: { id: c.person_id, name: c.name, email: c.email },
+        person: { id: c.person_id, name: c.name, mobile: c.mobile },
         created_at: c.created_at,
         updated_at: c.updated_at,
       })),
@@ -284,7 +286,7 @@ export function createConnectionRoutes(env: Env) {
       userId = res.locals.user.id;
     assert(body.user_id !== userId, 'You cannot connect with yourself');
     const person = await db
-      .prepare('SELECT id FROM users WHERE id=? AND email IS NOT NULL')
+      .prepare('SELECT id FROM users WHERE id=? AND mobile_verified_at IS NOT NULL')
       .bind(body.user_id)
       .first();
     if (!person) throw new DomainError('Person not found', 404);

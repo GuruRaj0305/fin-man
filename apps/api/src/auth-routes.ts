@@ -1,26 +1,19 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import {
   registrationInput,
-  loginInput,
-  profileInput,
-  passwordChangeInput,
+  otpRequestInput,
+  otpVerifyInput,
   listQuery,
   type AuthStatus,
 } from '@folio/shared';
 import type { Env } from './types';
-import {
-  hashPassword,
-  verifyPassword,
-  sign,
-  createSession,
-  readSession,
-  clearSession,
-} from './auth';
+import { sign, createSession, readSession, clearSession } from './auth';
+import { consumeOtp, localDevelopment, requestOtp } from './otp';
 
 export function createAuthRoutes(env: Env) {
   const routes = Router({ caseSensitive: true, strict: true });
-  const fields = 'id,name,email,role,created_at,last_login_at';
+  const fields = 'id,name,mobile,role,created_at,last_login_at';
   const empty = z.object({}).strict();
   const now = () => new Date().toISOString();
   const fail = (res: Response, code: string, message: string, status: number) =>
@@ -41,147 +34,141 @@ export function createAuthRoutes(env: Env) {
     ['cat_emi', 'EMI', 'expense'],
     ['cat_expense_other', 'Other', 'expense'],
   ];
-  async function attemptKey(req: Request, scope: string) {
-    return sign(`auth:${scope}:${req.get('CF-Connecting-IP') ?? 'local'}`, env.SESSION_SECRET);
-  }
-  async function checkLock(req: Request, res: Response, scope: string) {
-    const row = await env.DB.prepare('SELECT locked_until FROM login_attempts WHERE key=?')
-      .bind(await attemptKey(req, scope))
-      .first<{ locked_until: number }>();
-    if (row && row.locked_until > Date.now()) {
-      res.set('Retry-After', String(Math.ceil((row.locked_until - Date.now()) / 1000)));
-      return false;
-    }
-    return true;
-  }
-  async function recordAttempt(req: Request, scope: string, limit = 5) {
-    const t = Date.now();
-    await env.DB.prepare(
-      `INSERT INTO login_attempts(key,failures,window_start,locked_until) VALUES(?,1,?,0)
-     ON CONFLICT(key) DO UPDATE SET failures=CASE WHEN window_start<? THEN 1 ELSE failures+1 END,
-     window_start=CASE WHEN window_start<? THEN ? ELSE window_start END,
-     locked_until=CASE WHEN window_start>=? AND failures+1>=? THEN ? ELSE 0 END`,
-    )
-      .bind(
-        await attemptKey(req, scope),
-        t,
-        t - 900000,
-        t - 900000,
-        t,
-        t - 900000,
-        limit,
-        t + 900000,
-      )
-      .run();
-  }
-  const locked = (res: Response) =>
-    fail(res, 'LOCKED', 'Too many attempts. Try again in 15 minutes.', 429);
-
   routes.get('/auth/status', async (req, res) => {
-    const owner = await env.DB.prepare('SELECT email FROM users WHERE id=1').first<{
-      email: string | null;
-    }>();
     const session = await readSession(req, res, env);
     return res.json({
-      needs_setup: !owner,
-      legacy_owner: !!owner && owner.email === null,
-      registration_open: !!owner?.email,
+      needs_setup: !session && !(await env.DB.prepare('SELECT id FROM users WHERE id=1').first()),
       authenticated: !!session,
       user: session?.user ?? null,
     } satisfies AuthStatus);
   });
 
-  routes.post('/auth/setup', async (req, res) => {
-    if (!(await checkLock(req, res, 'setup'))) return locked(res);
-    const body = registrationInput.parse(req.body);
-    if (await env.DB.prepare('SELECT id FROM users WHERE id=1').first())
-      return fail(res, 'SETUP_COMPLETE', 'The owner account is already configured', 409);
-    await recordAttempt(req, 'setup');
+  routes.post('/auth/otp/request', async (req, res) => {
+    const { mobile } = otpRequestInput.parse(req.body);
+    const session = await readSession(req, res, env);
+    if (session?.user.mobile)
+      return fail(res, 'SIGNED_IN', 'Sign out before switching accounts.', 409);
+    return requestOtp(env, req, res, mobile, session?.key ?? 'login');
+  });
+
+  routes.post('/auth/otp/verify', async (req, res) => {
+    const input = otpVerifyInput.parse(req.body);
+    const { mobile, challenge_id } = input;
+    const session = await readSession(req, res, env);
+    if (session?.user.mobile)
+      return fail(res, 'SIGNED_IN', 'Sign out before switching accounts.', 409);
+    if (!(await consumeOtp(env, req, res, input, session?.key ?? 'login'))) return;
     const stamp = now();
-    await env.DB.prepare(
-      "INSERT INTO users(id,name,email,role,password_hash,created_at,last_login_at) VALUES(1,?,?,'admin',?,?,?)",
-    )
-      .bind(body.name, body.email, await hashPassword(body.password), stamp, stamp)
-      .run();
-    await createSession(res, env, 1);
-    return res.status(201).json({ ok: true });
+    // Only an existing signed session or a trusted operator's number reservation
+    // can enroll an old workspace. No public input selects a user ID.
+    const account = await env.DB.prepare('SELECT id,mobile_verified_at FROM users WHERE mobile=?')
+      .bind(mobile)
+      .first<{ id: number; mobile_verified_at: string | null }>();
+    if (session || (account && !account.mobile_verified_at)) {
+      const id = session?.user.id ?? account!.id;
+      const t = Math.floor(Date.now() / 1000);
+      const linked = await env.DB.prepare(
+        `UPDATE users SET mobile=?, mobile_verified_at=?, last_login_at=?, password_hash='', email=?
+         WHERE id=? AND mobile_verified_at IS NULL AND
+          ((mobile IS NULL AND EXISTS(SELECT 1 FROM sessions WHERE user_id=users.id AND token_hash=?
+             AND expires_at>? AND absolute_expires_at>?)) OR mobile=?)`,
+      )
+        .bind(
+          mobile,
+          stamp,
+          stamp,
+          'mobile:' + crypto.randomUUID(),
+          id,
+          session?.key ?? '',
+          t,
+          t,
+          mobile,
+        )
+        .run();
+      if (!linked.meta.changes)
+        return fail(
+          res,
+          'ENROLLMENT_FAILED',
+          'Unable to link this number. Check your workspace or contact the administrator.',
+          409,
+        );
+      await createSession(res, env, id);
+    } else if (account) {
+      await env.DB.prepare('UPDATE users SET last_login_at=? WHERE id=?')
+        .bind(stamp, account.id)
+        .run();
+      await createSession(res, env, account.id);
+    } else {
+      // Reveal whether a workspace exists only after verifying the number.
+      const ticket = crypto.randomUUID();
+      const result = await env.DB.prepare(
+        'UPDATE otp_challenges SET ticket_hash=?,expires_at=? WHERE mobile=? AND challenge_id=?',
+      )
+        .bind(
+          await sign('register:' + ticket, env.SESSION_SECRET),
+          Math.floor(Date.now() / 1000) + 300,
+          mobile,
+          challenge_id,
+        )
+        .run();
+      if (!result.meta.changes) return fail(res, 'EXPIRED', 'Request a fresh code.', 401);
+      return res.json({ ticket });
+    }
+    return res.json({ ok: true });
   });
 
   routes.post('/auth/register', async (req, res) => {
-    if (!(await checkLock(req, res, 'register'))) return locked(res);
-    const body = registrationInput.parse(req.body);
-    const owner = await env.DB.prepare('SELECT email FROM users WHERE id=1').first<{
-      email: string | null;
-    }>();
-    if (!owner?.email)
-      return fail(
-        res,
-        'SETUP_REQUIRED',
-        'The owner must finish account setup before registration opens.',
-        409,
-      );
-    await recordAttempt(req, 'register');
+    const { mobile, ticket, name } = registrationInput.parse(req.body);
+    if (await readSession(req, res, env))
+      return fail(res, 'SIGNED_IN', 'Sign out before switching accounts.', 409);
+    const used = await env.DB.prepare(
+      'UPDATE otp_challenges SET ticket_hash=NULL WHERE mobile=? AND ticket_hash=? AND expires_at>?',
+    )
+      .bind(
+        mobile,
+        await sign('register:' + ticket, env.SESSION_SECRET),
+        Math.floor(Date.now() / 1000),
+      )
+      .run();
+    if (!used.meta.changes)
+      return fail(res, 'EXPIRED', 'Verify your mobile number again to continue.', 401);
+    const first = !(await env.DB.prepare('SELECT id FROM users WHERE id=1').first());
+    if (
+      first &&
+      (!localDevelopment(env) || env.FOLIO_OWNER_MOBILE) &&
+      env.FOLIO_OWNER_MOBILE !== mobile
+    )
+      return fail(res, 'SETUP_REQUIRED', 'The administrator must finish setup first.', 409);
     const stamp = now();
-    // User creation and private default categories commit together. No owner data is copied.
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO users(name,email,role,password_hash,created_at,last_login_at) VALUES(?,?,'user',?,?,?)",
-      ).bind(body.name, body.email, await hashPassword(body.password), stamp, stamp),
-      env.DB.prepare(
-        `INSERT INTO categories(id,user_id,name,type,created_at)
+    // The old NOT NULL/CHECK constraints are still used by the other Worker.
+    // An opaque non-address and empty hash cannot authenticate on that version.
+    const create = env.DB.prepare(
+      `INSERT INTO users(id,name,mobile,mobile_verified_at,email,role,password_hash,created_at,last_login_at)
+       VALUES(?,?,?,?,?,?,'',?,?) RETURNING id`,
+    ).bind(
+      first ? 1 : null,
+      name,
+      mobile,
+      stamp,
+      'mobile:' + crypto.randomUUID(),
+      first ? 'admin' : 'user',
+      stamp,
+      stamp,
+    );
+    const statements = [create];
+    // Initial migrations already seed the owner's categories.
+    if (!first)
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO categories(id,user_id,name,type,created_at)
        SELECT u.id||':'||json_extract(d.value,'$[0]'),u.id,
          json_extract(d.value,'$[1]'),json_extract(d.value,'$[2]'),?
-       FROM users u,json_each(?) d WHERE u.email=?`,
-      ).bind(stamp, JSON.stringify(defaults), body.email),
-    ]);
-    const user = await env.DB.prepare('SELECT id FROM users WHERE email=?')
-      .bind(body.email)
-      .first<{ id: number }>();
-    await createSession(res, env, user!.id);
+       FROM users u,json_each(?) d WHERE u.mobile=?`,
+        ).bind(stamp, JSON.stringify(defaults), mobile),
+      );
+    const [user] = await env.DB.batch<{ id: number }>(statements);
+    await createSession(res, env, user.results[0].id);
     return res.status(201).json({ ok: true });
-  });
-
-  routes.post('/auth/login', async (req, res) => {
-    const body = loginInput.parse(req.body);
-    const scope = `login:${body.email ?? 'legacy-owner'}`;
-    if (!(await checkLock(req, res, scope)) || !(await checkLock(req, res, 'login-ip')))
-      return locked(res);
-    await recordAttempt(req, 'login-ip', 30);
-    const user = await env.DB.prepare(
-      body.email
-        ? 'SELECT id,password_hash FROM users WHERE email=?'
-        : 'SELECT id,password_hash FROM users WHERE id=1 AND email IS NULL',
-    )
-      .bind(...(body.email ? [body.email] : []))
-      .first<{ id: number; password_hash: string }>();
-    // Unknown emails perform the same expensive password work as known accounts.
-    const dummy = `pbkdf2-chain-sha256$6$100000$${'0'.repeat(48)}$${'0'.repeat(64)}`;
-    const valid = await verifyPassword(body.password, user?.password_hash ?? dummy);
-    if (!user || !valid) {
-      await recordAttempt(req, scope);
-      return fail(res, 'INVALID_CREDENTIALS', 'Email or password is incorrect', 401);
-    }
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM login_attempts WHERE key=?').bind(await attemptKey(req, scope)),
-      env.DB.prepare('UPDATE users SET last_login_at=? WHERE id=?').bind(now(), user.id),
-    ]);
-    await createSession(res, env, user.id);
-    return res.json({ ok: true });
-  });
-
-  routes.post('/auth/profile', async (req, res) => {
-    const body = profileInput.parse(req.body);
-    const user = res.locals.user;
-    if (user.id !== 1 || user.email !== null)
-      return fail(res, 'PROFILE_COMPLETE', 'Your account already has a login email', 409);
-    const result = await env.DB.prepare(
-      'UPDATE users SET name=?,email=? WHERE id=? AND email IS NULL',
-    )
-      .bind(body.name, body.email, user.id)
-      .run();
-    if (!result.meta.changes)
-      return fail(res, 'PROFILE_COMPLETE', 'Your account already has a login email', 409);
-    return res.json({ ok: true });
   });
 
   routes.post('/auth/logout', async (req, res) => {
@@ -198,37 +185,13 @@ export function createAuthRoutes(env: Env) {
     clearSession(res, env);
     return res.json({ ok: true });
   });
-  routes.post('/auth/password', async (req, res) => {
-    const id = res.locals.user.id,
-      scope = `password:${id}`;
-    if (!(await checkLock(req, res, scope))) return locked(res);
-    const body = passwordChangeInput.parse(req.body);
-    const user = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?')
-      .bind(id)
-      .first<{ password_hash: string }>();
-    if (!user || !(await verifyPassword(body.current_password, user.password_hash))) {
-      await recordAttempt(req, scope);
-      return fail(res, 'INVALID_CREDENTIALS', 'Current password is incorrect', 401);
-    }
-    await env.DB.batch([
-      env.DB.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(
-        await hashPassword(body.new_password),
-        id,
-      ),
-      env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id),
-      env.DB.prepare('DELETE FROM login_attempts WHERE key=?').bind(await attemptKey(req, scope)),
-    ]);
-    await createSession(res, env, id);
-    return res.json({ ok: true });
-  });
-
   routes.get('/admin/users', async (req, res) => {
     if (res.locals.user.role !== 'admin')
       return fail(res, 'FORBIDDEN', 'Administrator access is required', 403);
     const q = listQuery.extend({ search: z.string().trim().max(120).default('') }).parse(req.query);
     const search = q.search.toLowerCase(),
       t = Math.floor(Date.now() / 1000);
-    const where = "instr(lower(name),?)>0 OR instr(lower(COALESCE(email,'')),?)>0";
+    const where = "instr(lower(name),?)>0 OR instr(COALESCE(mobile,''),?)>0";
     const [list, count, stats] = await env.DB.batch<Record<string, unknown>>([
       env.DB.prepare(
         `SELECT ${fields},(SELECT COUNT(*) FROM sessions s WHERE s.user_id=users.id

@@ -1,5 +1,5 @@
+import { newWorkspace } from './auth';
 import { expect, test } from '@playwright/test';
-import type { AuthStatus } from '@folio/shared';
 
 test('link cards, pay one, add another and restore individual limits', async ({ page }) => {
   const post = async (path: string, data: unknown) => {
@@ -9,12 +9,7 @@ test('link cards, pay one, add another and restore individual limits', async ({ 
     });
     expect(response.ok(), await response.text()).toBe(true);
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await post(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Shared limits',
-    email: 'limits-' + Date.now() + '@example.test',
-    password: 'shared cards test password',
-  });
+  await newWorkspace(page, 'Shared limits');
   await post('/accounts', { name: 'Salary bank', type: 'bank', opening_balance: 100000 });
   for (const [name, balance] of [
     ['Rewards', -20000],

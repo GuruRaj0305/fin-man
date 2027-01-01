@@ -1,6 +1,7 @@
+import { newWorkspace } from './auth';
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { localDate, type AuthStatus, type Dataset, type Account } from '@folio/shared';
+import { localDate, type Dataset, type Account } from '@folio/shared';
 test.use({
   viewport: { width: 390, height: 844 },
   hasTouch: true,
@@ -17,12 +18,7 @@ async function workspace(page: Page, client: number) {
     expect(r.ok(), await r.text()).toBe(true);
     return r.json();
   };
-  const status: AuthStatus = await (await page.request.get('/api/v1/auth/status')).json();
-  await api(status.needs_setup ? '/auth/setup' : '/auth/register', {
-    name: 'Smart Activity',
-    email: 'smart-' + client + '-' + Date.now() + '@example.test',
-    password: 'locally isolated smart tests',
-  });
+  await newWorkspace(page, 'Smart Activity');
   const bank = await api<Account>('/accounts', {
     name: 'Everyday',
     type: 'bank',

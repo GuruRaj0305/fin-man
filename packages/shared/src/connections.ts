@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { dateSchema, idSchema, positiveMinor, emailSchema } from './schemas';
+import { dateSchema, idSchema, positiveMinor, mobileSchema } from './schemas';
 
-export const personSearch = z.object({ email: emailSchema }).strict();
-export const PERSON_SEARCH_EMAIL_ERROR =
-  'Enter a complete email address, such as friend@example.com.';
+export const personSearch = z.object({ mobile: mobileSchema }).strict();
+export const PERSON_SEARCH_MOBILE_ERROR = 'Enter a valid 10-digit Indian mobile number.';
 export const connectionInput = z.object({ user_id: z.number().int().positive().safe() }).strict();
 export const personalLoanInput = z
   .object({
@@ -38,7 +37,7 @@ export const reversalInput = z
     reason: z.string().trim().min(1).max(1000),
   })
   .strict();
-export type Person = { id: number; name: string; email: string };
+export type Person = { id: number; name: string; mobile: string };
 export type ConnectionStatus =
   | 'pending'
   | 'accepted'
@@ -87,8 +86,8 @@ export type PersonalLoan = {
   id: string;
   connection_id: string | null;
   creator_id: number;
-  lender: { id: number | null; name: string; email: string | null };
-  borrower: { id: number | null; name: string; email: string | null };
+  lender: { id: number | null; name: string; mobile: string | null };
+  borrower: { id: number | null; name: string; mobile: string | null };
   amount: number;
   currency: string;
   date: string;

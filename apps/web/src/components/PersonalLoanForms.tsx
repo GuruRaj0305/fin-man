@@ -260,8 +260,8 @@ export function PersonalLoanDialog({
             >
               <input
                 name="contact"
-                maxLength={254}
-                placeholder="Phone, email or another reference"
+                maxLength={24}
+                placeholder="Mobile number or another reference"
               />
             </Field>
           </Step>
@@ -288,13 +288,13 @@ export function PersonalLoanDialog({
         <Step
           id="person"
           label="Connected person"
-          summary={selected.person.name + ' · ' + selected.person.email}
+          summary={selected.person.name + ' · ' + selected.person.mobile}
         >
           <div className="loan-selected-person">
             <div>
               <small>Selected connection</small>
               <strong>{selected.person.name}</strong>
-              <span className="user-email">{selected.person.email}</span>
+              <span className="user-mobile">{selected.person.mobile}</span>
             </div>
             <button type="button" className="text-link" onClick={() => setLocked(false)}>
               Change person
@@ -317,7 +317,7 @@ export function PersonalLoanDialog({
             { value: '', label: 'Choose a connection' },
             ...connections.map((c) => ({
               value: c.id,
-              label: c.person.name + ' · ' + c.person.email,
+              label: c.person.name + ' · ' + c.person.mobile,
             })),
           ]}
         />

@@ -1,8 +1,8 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Miniflare } from 'miniflare';
 import { applyMigrations } from './database';
 import { request } from './http';
-import { hashPassword, verifyPassword } from '../src/auth';
+import { ownerCredentials, client } from './client';
 import { tables } from '../src/data';
 import type { Backup, Account, Transaction, Payment, Holding, Dataset } from '@folio/shared';
 
@@ -15,10 +15,17 @@ const env = () => ({
   SESSION_SECRET: secret,
   APP_ORIGIN: 'http://localhost:5173',
   ENVIRONMENT: 'development',
+  OTP_MODE: 'test',
 });
-const password = 'a very private password';
-const ownerEmail = 'owner@example.test';
-const ownerCredentials = { name: 'Owner', email: ownerEmail, password };
+const { mobile } = ownerCredentials;
+async function issue() {
+  const issued = await json<{ challenge_id: string; test_code: string }>(
+    '/auth/otp/request',
+    'POST',
+    { mobile },
+  );
+  return { mobile, challenge_id: issued.challenge_id, code: issued.test_code };
+}
 async function req(
   path: string,
   method = 'GET',
@@ -50,7 +57,8 @@ async function json<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   return r.json() as Promise<T>;
 }
 async function setup() {
-  await json('/auth/setup', 'POST', ownerCredentials);
+  const { ticket } = await json<{ ticket: string }>('/auth/otp/verify', 'POST', await issue());
+  await json('/auth/register', 'POST', { ...ownerCredentials, ticket });
 }
 async function bank(name = 'Checking', currency = 'INR') {
   return json<Account>('/accounts', 'POST', {
@@ -84,20 +92,11 @@ beforeEach(async () => {
         db.prepare('DELETE FROM sessions'),
         db.prepare('DELETE FROM users'),
         db.prepare('DELETE FROM login_attempts'),
+        db.prepare('DELETE FROM otp_challenges'),
         db.prepare("DELETE FROM categories WHERE user_id<>1 OR id NOT LIKE 'cat_%'"),
         db.prepare('UPDATE categories SET archived=0'),
       ]),
   );
-});
-describe('password hashing', () => {
-  it('uses unique salts and verifies correct passwords', async () => {
-    const a = await hashPassword(password),
-      b = await hashPassword(password);
-    expect(a).not.toBe(b);
-    expect(await verifyPassword(password, a)).toBe(true);
-    expect(await verifyPassword('wrong password value', a)).toBe(false);
-    expect(await verifyPassword(password, 'broken')).toBe(false);
-  });
 });
 describe('authentication and security', () => {
   it('allows setup exactly once and protects resources', async () => {
@@ -105,35 +104,40 @@ describe('authentication and security', () => {
     expect(await json('/auth/status')).toEqual({
       needs_setup: true,
       authenticated: false,
-      legacy_owner: false,
-      registration_open: false,
       user: null,
     });
     await setup();
-    expect((await req('/auth/setup', 'POST', ownerCredentials)).status).toBe(409);
+    expect((await req('/auth/otp/request', 'POST', { mobile })).status).toBe(409);
+    expect((await req('/auth/password', 'POST', {})).status).toBe(404);
     expect((await req('/accounts')).status).toBe(200);
     await json('/auth/logout', 'POST');
     expect((await req('/accounts')).status).toBe(401);
-    await json('/auth/login', 'POST', { email: ownerEmail, password });
+    expect((await req('/auth/login', 'POST', { password: 'obsolete' })).status).toBe(401);
+    await json('/auth/otp/verify', 'POST', await issue());
     expect((await req('/accounts')).status).toBe(200);
   });
   it('rejects cross-origin writes, missing CSRF header and invalid JSON inputs', async () => {
     expect(
-      (await req('/auth/setup', 'POST', ownerCredentials, { headers: { 'X-Finance-Client': '' } }))
+      (await req('/auth/otp/request', 'POST', { mobile }, { headers: { 'X-Finance-Client': '' } }))
         .status,
     ).toBe(403);
     expect(
       (
-        await req('/auth/setup', 'POST', ownerCredentials, {
-          headers: { Origin: 'https://evil.example' },
-        })
+        await req(
+          '/auth/otp/request',
+          'POST',
+          { mobile },
+          {
+            headers: { Origin: 'https://evil.example' },
+          },
+        )
       ).status,
     ).toBe(403);
-    expect((await req('/auth/setup', 'POST', { password: 'short' })).status).toBe(400);
+    expect((await req('/auth/otp/request', 'POST', { password: 'short' })).status).toBe(400);
   });
   it('returns the API error envelope for malformed JSON over HTTP', async () => {
     const response = await request(
-      'http://localhost/api/v1/auth/setup',
+      'http://localhost/api/v1/auth/otp/request',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' },
@@ -154,7 +158,7 @@ describe('authentication and security', () => {
       [20 * 1024 * 1024, 413, 'TOO_LARGE'],
     ] as const) {
       const response = await request(
-        'http://localhost/api/v1/auth/setup',
+        'http://localhost/api/v1/auth/otp/request',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Finance-Client': 'web' },
@@ -167,16 +171,89 @@ describe('authentication and security', () => {
       expect(result.error.code).toBe(code);
     }
   });
-  it('locks repeated login failures in D1 and permits login after timeout', async () => {
+  it('allows just one concurrent send and charges the mobile budget independently of IP', async () => {
+    const send = (ip: number) =>
+      req(
+        '/auth/otp/request',
+        'POST',
+        { mobile },
+        { headers: { 'CF-Connecting-IP': '192.0.2.' + ip } },
+      );
+    const results = await Promise.all([send(1), send(2)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
+    for (let ip = 3; ip <= 7; ip++) {
+      await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+      expect((await send(ip)).status).toBe(ip === 7 ? 429 : 200);
+    }
+  });
+  it('does not give an unlinked legacy workspace to a newly verified guest', async () => {
+    await db
+      .prepare(
+        "INSERT INTO users(id,name,email,password_hash,role,created_at) VALUES(1,'Original Owner','old@example.test','legacy','admin','2026-01-01')",
+      )
+      .run();
     await setup();
-    for (let n = 0; n < 5; n++)
+    expect(await json('/auth/status')).toMatchObject({ user: { id: 2, mobile, role: 'user' } });
+    expect(await db.prepare('SELECT mobile FROM users WHERE id=1').first('mobile')).toBeNull();
+  });
+  it('charges invalid attempts across resends and releases a lock only after timeout', async () => {
+    const input = await issue();
+    const wrong = (code: string) => (code === '000000' ? '000001' : '000000');
+    for (let i = 0; i < 3; i++)
       expect(
-        (await req('/auth/login', 'POST', { email: ownerEmail, password: 'incorrect password' }))
-          .status,
+        (await req('/auth/otp/verify', 'POST', { ...input, code: wrong(input.code) })).status,
       ).toBe(401);
-    expect((await req('/auth/login', 'POST', { email: ownerEmail, password })).status).toBe(429);
-    await db.prepare('UPDATE login_attempts SET locked_until=0,window_start=0').run();
-    expect((await req('/auth/login', 'POST', { email: ownerEmail, password })).status).toBe(200);
+    expect((await req('/auth/otp/request', 'POST', { mobile: '+91 ' + mobile })).status).toBe(429);
+    await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+    const newer = await issue();
+    expect((await req('/auth/otp/verify', 'POST', input)).status).toBe(401);
+    for (const status of [401, 429])
+      expect(
+        (await req('/auth/otp/verify', 'POST', { ...newer, code: wrong(newer.code) })).status,
+      ).toBe(status);
+    expect((await req('/auth/otp/verify', 'POST', newer)).ok).toBe(false);
+    await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+    expect((await req('/auth/otp/request', 'POST', { mobile })).status).toBe(429);
+    await db.prepare('UPDATE otp_challenges SET last_failure=0').run();
+    await setup();
+  });
+  it('rejects invalid, expired, cross-number and concurrently replayed codes', async () => {
+    for (const number of ['1234567890', '999999999', '+1 9000000001', '9000000000,9100000000'])
+      expect((await req('/auth/otp/request', 'POST', { mobile: number })).status).toBe(400);
+    const input = await issue();
+    expect((await req('/auth/otp/verify', 'POST', { ...input, mobile: '9000000002' })).status).toBe(
+      401,
+    );
+    await db.prepare('UPDATE otp_challenges SET expires_at=0,sent_at=0').run();
+    expect((await req('/auth/otp/verify', 'POST', input)).status).toBe(401);
+    const current = await issue();
+    const results = await Promise.all([
+      req('/auth/otp/verify', 'POST', current),
+      req('/auth/otp/verify', 'POST', current),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    const { ticket } = (await results.find((r) => r.ok)!.json()) as { ticket: string };
+    expect(
+      (await req('/auth/register', 'POST', { ticket, mobile: '9000000002', name: 'Another' }))
+        .status,
+    ).toBe(401);
+    await db.prepare('UPDATE otp_challenges SET expires_at=0').run();
+    expect((await req('/auth/register', 'POST', { ticket, ...ownerCredentials })).status).toBe(401);
+    expect((await req('/accounts')).status).toBe(401);
+  });
+  it('preserves a signed-out account with an operator-reserved number', async () => {
+    await db
+      .prepare(
+        "INSERT INTO users(id,name,email,password_hash,role,created_at,mobile) VALUES(1,'Owner','old@example.test','legacy','admin','2026-01-01',?)",
+      )
+      .bind(mobile)
+      .run();
+    const user = client(db);
+    await user.signIn(ownerCredentials);
+    expect(await user.data('/auth/status')).toMatchObject({
+      user: { id: 1, name: 'Owner', mobile, role: 'admin' },
+    });
+    expect(await db.prepare('SELECT password_hash FROM users').first('password_hash')).toBe('');
   });
   it('signs cookies, rejects tampering and expires sessions', async () => {
     await setup();
@@ -186,20 +263,82 @@ describe('authentication and security', () => {
     await db.prepare('UPDATE sessions SET expires_at=0').run();
     expect((await req('/accounts')).status).toBe(401);
   });
-  it('uses Secure, HttpOnly, Strict, host-only production cookies', async () => {
-    const r = await request(
-      'https://finance.example/api/v1/auth/setup',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Finance-Client': 'web',
-          Origin: 'https://finance.example',
+  it('checks the provider contract and uses Secure, HttpOnly, Strict, host-only production cookies', async ({
+    onTestFinished,
+  }) => {
+    const prod = {
+      ...env(),
+      ENVIRONMENT: 'production',
+      APP_ORIGIN: 'https://finance.example',
+      FOLIO_OWNER_MOBILE: mobile,
+    };
+    const post = (path: string, body: unknown, config = prod) =>
+      request(
+        'https://finance.example/api/v1/auth/' + path,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Finance-Client': 'web',
+            Origin: prod.APP_ORIGIN,
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(ownerCredentials),
-      },
-      { ...env(), ENVIRONMENT: 'production', APP_ORIGIN: 'https://finance.example' },
+        config,
+      );
+    const intruder = '8800000001';
+    const first = await json<{ challenge_id: string; test_code: string }>(
+      '/auth/otp/request',
+      'POST',
+      { mobile: intruder },
     );
+    const grant = await json<{ ticket: string }>('/auth/otp/verify', 'POST', {
+      mobile: intruder,
+      challenge_id: first.challenge_id,
+      code: first.test_code,
+    });
+    expect(
+      (await post('register', { mobile: intruder, name: 'Guest', ticket: grant.ticket })).status,
+    ).toBe(409);
+    expect(await db.prepare('SELECT COUNT(*) as total FROM users').first('total')).toBe(0);
+    const missing = await post('otp/request', { mobile });
+    expect(missing.status).toBe(503);
+    expect(await missing.text()).not.toContain('test_code');
+    const sms = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ return: false }))
+      .mockResolvedValueOnce(Response.json({ return: true }));
+    onTestFinished(() => {
+      sms.mockRestore();
+    });
+    const configured = {
+      ...prod,
+      FAST2SMS_API_KEY: 'mock-secret',
+      FAST2SMS_OTP_ID: 'test-template',
+    };
+    await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+    expect((await post('otp/request', { mobile }, configured)).status).toBe(503);
+    await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+    const sent = await post('otp/request', { mobile }, configured);
+    expect(sent.status).toBe(200);
+    const [url, options] = sms.mock.calls[1];
+    expect(url).toBe('https://www.fast2sms.com/dev/otp/send');
+    const payload = JSON.parse(String(options!.body));
+    expect(payload).toMatchObject({
+      mobile,
+      otp_id: 'test-template',
+      otp_expiry: 5,
+      otp: expect.stringMatching(/^\d{6}$/),
+    });
+    const challenge = (await sent.json()) as { challenge_id: string };
+    expect(challenge).not.toHaveProperty('test_code');
+    const verified = await post(
+      'otp/verify',
+      { mobile, code: payload.otp, challenge_id: challenge.challenge_id },
+      configured,
+    );
+    const { ticket } = (await verified.json()) as { ticket: string };
+    const r = await post('register', { ...ownerCredentials, ticket }, configured);
     expect(r.status).toBe(201);
     const set = r.headers.get('set-cookie')!;
     for (const part of [
@@ -227,26 +366,15 @@ describe('authentication and security', () => {
     await db.prepare('UPDATE sessions SET absolute_expires_at=0').run();
     expect((await req('/accounts')).status).toBe(401);
   });
-  it('changes password and revokes other sessions; logout everywhere revokes all', async () => {
+  it('revokes all sessions on logout everywhere', async () => {
     await setup();
     const first = cookie;
-    await json('/auth/login', 'POST', { email: ownerEmail, password });
-    await json('/auth/password', 'POST', {
-      current_password: password,
-      new_password: 'the next private password',
-    });
-    expect((await req('/accounts', 'GET', undefined, { cookie: first })).status).toBe(401);
+    cookie = '';
+    await json('/auth/otp/verify', 'POST', await issue());
+    expect((await req('/accounts', 'GET', undefined, { cookie: first })).status).toBe(200);
     await json('/auth/logout-all', 'POST');
     expect((await req('/accounts')).status).toBe(401);
-    expect((await req('/auth/login', 'POST', { email: ownerEmail, password })).status).toBe(401);
-    expect(
-      (
-        await req('/auth/login', 'POST', {
-          email: ownerEmail,
-          password: 'the next private password',
-        })
-      ).status,
-    ).toBe(200);
+    expect((await req('/accounts', 'GET', undefined, { cookie: first })).status).toBe(401);
   });
 });
 describe('finance CRUD', () => {

@@ -69,7 +69,7 @@ export function AdminUsers() {
                 <Search size={17} />
                 <input
                   aria-label="Search users"
-                  placeholder="Search by name or email"
+                  placeholder="Search by name or mobile number"
                   value={search}
                   maxLength={120}
                   onChange={(event) => {
@@ -81,7 +81,7 @@ export function AdminUsers() {
               <span className="muted">Updates every 30 seconds</span>
             </div>
             {users.data.data.length === 0 ? (
-              <Empty title="No matching users">Try a different name or email.</Empty>
+              <Empty title="No matching users">Try a different name or mobile number.</Empty>
             ) : (
               <div className="table-scroll">
                 <table className="users-table">
@@ -103,8 +103,8 @@ export function AdminUsers() {
                             {member.name}
                             {member.id === user.id ? ' (you)' : ''}
                           </strong>
-                          <span className="user-email">
-                            {member.email ?? 'Owner setup pending'}
+                          <span className="user-mobile">
+                            {member.mobile ?? 'Mobile verification pending'}
                           </span>
                         </td>
                         <td>{member.role === 'admin' ? 'Administrator' : 'User'}</td>

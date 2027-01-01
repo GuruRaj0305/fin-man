@@ -183,6 +183,6 @@ if (mode === 'reset') {
   writeFileSync(path, sql);
   run(['d1', 'execute', 'DB', '--file', path]);
   console.log(
-    'Demo data inserted locally. Set your own password in the browser. Reset local data before entering real finances.',
+    'Demo data inserted locally. Verify your mobile number in the browser. Reset local data before entering real finances.',
   );
 } else throw new Error('Use seed or reset');

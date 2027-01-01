@@ -1,11 +1,7 @@
+import { newWorkspace } from './auth';
 import { expect, test, type Page, type Locator } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import {
-  PERSON_SEARCH_EMAIL_ERROR,
-  type Account,
-  type AuthStatus,
-  type PersonalLoan,
-} from '@folio/shared';
+import { PERSON_SEARCH_MOBILE_ERROR, type Account, type PersonalLoan } from '@folio/shared';
 
 async function chooseAccount(dialog: Locator, label: string, name: string) {
   await dialog.getByRole('combobox', { name: label, exact: true }).fill(name);
@@ -42,19 +38,13 @@ for (const width of [1440, 390]) {
       return response.json();
     };
     const register = async (p: Page, name: string) => {
-      const status: AuthStatus = await (await p.request.get('/api/v1/auth/status')).json(),
-        email = `${name.toLowerCase()}-${width}-${Date.now()}@example.test`;
-      await post(p, status.needs_setup ? '/auth/setup' : '/auth/register', {
-        name,
-        email,
-        password: 'a private shared loan test password',
-      });
+      const mobile = await newWorkspace(p, name);
       const account = await post<Account>(p, '/accounts', {
         name: `${name} private bank`,
         type: 'bank',
         opening_balance: 1000000,
       });
-      return { email, account };
+      return { mobile, account };
     };
     try {
       const lender = await register(page, 'Avery'),
@@ -64,13 +54,13 @@ for (const width of [1440, 390]) {
       page.on('request', (request) => {
         if (new URL(request.url()).pathname === '/api/v1/people/search') lookupRequests++;
       });
-      const emailInput = page.getByLabel('Friend’s email address');
-      for (const invalid of ['', 'arvind@gmail', 'arvind@', 'arvind']) {
-        await emailInput.fill(invalid);
+      const mobileInput = page.getByLabel('Friend’s mobile number');
+      for (const invalid of ['', '123456789', '0123456789', 'arvind']) {
+        await mobileInput.fill(invalid);
         await page.getByRole('button', { name: 'Find person', exact: true }).click();
-        await expect(page.getByRole('alert')).toHaveText(PERSON_SEARCH_EMAIL_ERROR);
-        await expect(emailInput).toHaveAttribute('aria-invalid', 'true');
-        await expect(emailInput).toBeFocused();
+        await expect(page.getByRole('alert')).toHaveText(PERSON_SEARCH_MOBILE_ERROR);
+        await expect(mobileInput).toHaveAttribute('aria-invalid', 'true');
+        await expect(mobileInput).toBeFocused();
       }
       expect(lookupRequests).toBe(0);
       await mkdir('.local/qa', { recursive: true });
@@ -78,23 +68,23 @@ for (const width of [1440, 390]) {
         .locator('section')
         .filter({ has: page.getByRole('heading', { name: 'Find someone on Folio', exact: true }) })
         .screenshot({
-          path: `.local/qa/connection-email-validation-${width}.png`,
+          path: `.local/qa/connection-mobile-validation-${width}.png`,
           animations: 'disabled',
         });
-      await emailInput.fill(borrower.email.toUpperCase());
+      await mobileInput.fill('+91 ' + borrower.mobile);
       await expect(page.getByRole('alert')).toHaveCount(0);
-      await expect(emailInput).not.toHaveAttribute('aria-invalid');
+      await expect(mobileInput).not.toHaveAttribute('aria-invalid');
       await page.getByRole('button', { name: 'Find person', exact: true }).click();
       await expect(
         page.getByRole('button', { name: 'Send connection request', exact: true }),
       ).toBeVisible();
       expect(lookupRequests).toBe(1);
-      await emailInput.fill('arvind@gmail');
+      await mobileInput.fill('123456789');
       await expect(
         page.getByRole('button', { name: 'Send connection request', exact: true }),
       ).toHaveCount(0);
       expect(lookupRequests).toBe(1);
-      await emailInput.fill(borrower.email);
+      await mobileInput.fill(borrower.mobile);
       await page.getByRole('button', { name: 'Find person', exact: true }).click();
       await page.getByRole('button', { name: 'Send connection request', exact: true }).click();
       await expect(page.getByText('Awaiting approval', { exact: true })).toBeVisible();
@@ -219,7 +209,7 @@ for (const width of [1440, 390]) {
         friend.getByText('This request did not change either person’s balance.'),
       ).toBeVisible();
       await friend.goto('/connections');
-      await friend.getByRole('button', { name: `More options for ${lender.email}` }).click();
+      await friend.getByRole('button', { name: 'More options for Avery' }).click();
       await friend.getByRole('button', { name: 'Remove connection', exact: true }).click();
       await confirmation.getByRole('button', { name: 'Remove connection', exact: true }).click();
       await expect(confirmation).not.toBeVisible();

@@ -118,6 +118,7 @@ jobs:
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Add the CLOUDFLARE_API_TOKEN repository secret.}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Add the CLOUDFLARE_ACCOUNT_ID repository variable.}"
+          node scripts/worker.mjs secret list --format json | node scripts/check-otp.mjs
           node scripts/worker.mjs d1 migrations apply DB --remote
           node scripts/worker.mjs deploy
           (

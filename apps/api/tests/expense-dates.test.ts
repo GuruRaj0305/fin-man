@@ -30,7 +30,7 @@ afterEach(async () => {
 
 async function workspace() {
   const user = client(db);
-  await user.data('/auth/setup', 'POST', ownerCredentials);
+  await user.signIn(ownerCredentials);
   const bank = await user.data<Account>('/accounts', 'POST', {
     name: 'Bank',
     type: 'bank',

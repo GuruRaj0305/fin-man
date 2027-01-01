@@ -16,7 +16,7 @@ afterEach(async () => {
 
 it('changes the workspace unit without changing money, history, loan allocations or references', async () => {
   const owner = client(db);
-  await owner.data('/auth/setup', 'POST', ownerCredentials);
+  await owner.signIn(ownerCredentials);
   const date = new Date().toISOString().slice(0, 10),
     month = date.slice(0, 7);
   const savings = await owner.data<Account>('/accounts', 'POST', {
@@ -128,8 +128,8 @@ it('changes the workspace unit without changing money, history, loan allocations
 it('persists currency per user and rejects unauthenticated or invalid changes', async () => {
   const owner = client(db),
     member = client(db);
-  await owner.data('/auth/setup', 'POST', ownerCredentials);
-  await member.data('/auth/register', 'POST', memberCredentials);
+  await owner.signIn(ownerCredentials);
+  await member.signIn(memberCredentials);
   await owner.data('/accounts', 'POST', { name: 'Owner bank', type: 'bank', opening_balance: 100 });
   await member.data('/accounts', 'POST', {
     name: 'Member bank',
@@ -149,16 +149,13 @@ it('persists currency per user and rejects unauthenticated or invalid changes', 
   expect(memberData.currency).toBe('INR');
   expect(memberData.accounts[0]).toMatchObject({ currency: 'INR', opening_balance: 200 });
   const freshSession = client(db);
-  await freshSession.data('/auth/login', 'POST', {
-    email: ownerCredentials.email,
-    password: ownerCredentials.password,
-  });
+  await freshSession.signIn(ownerCredentials);
   expect((await freshSession.data<Dataset>('/snapshot')).currency).toBe('USD');
 });
 
 it('round-trips currency in backups and keeps the current currency when merging', async () => {
   const owner = client(db);
-  await owner.data('/auth/setup', 'POST', ownerCredentials);
+  await owner.signIn(ownerCredentials);
   await owner.data('/settings/currency', 'PUT', { currency: 'EUR' });
   await owner.data('/accounts', 'POST', { name: 'Bank', type: 'bank', opening_balance: 12345 });
   const backup = await owner.data<Backup>('/export');

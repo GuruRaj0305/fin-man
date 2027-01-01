@@ -7,50 +7,11 @@ const enc = new TextEncoder();
 function hex(bytes: ArrayBuffer | Uint8Array): string {
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
-function unhex(value: string): Uint8Array<ArrayBuffer> {
-  return Uint8Array.from(value.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
-}
 export function constantEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
-}
-/** Workers caps PBKDF2 iterations per call. Six independent chained 100k rounds
- * keep each call compatible while requiring 600k sequential PBKDF2 work overall. */
-export async function hashPassword(
-  password: string,
-  salt = hex(crypto.getRandomValues(new Uint8Array(24))),
-): Promise<string> {
-  let material = enc.encode(password);
-  for (let round = 0; round < 6; round++) {
-    const key = await crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits']);
-    material = new Uint8Array(
-      await crypto.subtle.deriveBits(
-        {
-          name: 'PBKDF2',
-          hash: 'SHA-256',
-          iterations: 100000,
-          salt: unhex(salt + round.toString(16).padStart(2, '0')),
-        },
-        key,
-        256,
-      ),
-    );
-  }
-  return `pbkdf2-chain-sha256$6$100000$${salt}$${hex(material)}`;
-}
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split('$');
-  if (
-    parts.length !== 5 ||
-    parts[0] !== 'pbkdf2-chain-sha256' ||
-    parts[1] !== '6' ||
-    parts[2] !== '100000' ||
-    !/^[0-9a-f]{48}$/.test(parts[3])
-  )
-    return false;
-  return constantEqual(await hashPassword(password, parts[3]), stored);
 }
 export async function digest(value: string): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', enc.encode(value)));
@@ -114,7 +75,7 @@ export async function readSession(
   const key = await digest(token),
     now = Math.floor(Date.now() / 1000);
   const s = await env.DB.prepare(
-    `SELECT s.expires_at, s.absolute_expires_at, u.id, u.name, u.email, u.role,
+    `SELECT s.expires_at, s.absolute_expires_at, u.id, u.name, CASE WHEN u.mobile_verified_at IS NOT NULL THEN u.mobile END AS mobile, u.role,
       u.created_at, u.last_login_at FROM sessions s JOIN users u ON u.id=s.user_id
       WHERE s.token_hash=? AND s.expires_at>? AND s.absolute_expires_at>?`,
   )

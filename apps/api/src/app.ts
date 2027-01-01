@@ -84,8 +84,8 @@ import {
 const prefix = '/api/v1';
 const open = new Set([
   `${prefix}/auth/status`,
-  `${prefix}/auth/setup`,
-  `${prefix}/auth/login`,
+  `${prefix}/auth/otp/request`,
+  `${prefix}/auth/otp/verify`,
   `${prefix}/auth/register`,
 ]);
 const fail = (res: Response, code: string, message: string, status: number, details?: unknown) =>
@@ -135,6 +135,12 @@ export function createApp(env: Env) {
     if (!open.has(req.path)) {
       const session = await readSession(req, res, env);
       if (!session) return fail(res, 'UNAUTHORIZED', 'Please sign in', 401);
+      if (
+        !session.user.mobile &&
+        req.path !== prefix + '/auth/logout' &&
+        req.path !== prefix + '/auth/logout-all'
+      )
+        return fail(res, 'MOBILE_REQUIRED', 'Verify your mobile number to continue.', 403);
       res.locals.session = session.key;
       res.locals.user = session.user;
     }
@@ -1204,8 +1210,8 @@ export function createApp(env: Env) {
         'This transaction ID is already recorded. Check the original payment.',
         409,
       );
-    if (/UNIQUE constraint failed: users\.email/i.test(message))
-      return fail(res, 'EMAIL_IN_USE', 'An account with this email already exists.', 409);
+    if (/UNIQUE constraint failed: users\.mobile/i.test(message))
+      return fail(res, 'MOBILE_IN_USE', 'This number is already linked to a workspace.', 409);
     if (/loan collection|one_live_plan_agreement/i.test(message))
       return fail(
         res,

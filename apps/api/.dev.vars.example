@@ -2,3 +2,9 @@
 SESSION_SECRET=replace-with-a-random-secret-at-least-32-characters
 APP_ORIGIN=http://localhost:5179
 ENVIRONMENT=development
+
+# Optional for local SMS. Leave both unset to show 5-minute codes in the local terminal.
+# FAST2SMS_API_KEY=
+# FAST2SMS_OTP_ID=
+# Only for bootstrapping a brand-new database. Use ten digits without +91.
+# FOLIO_OWNER_MOBILE=

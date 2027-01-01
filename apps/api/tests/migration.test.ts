@@ -2,13 +2,13 @@ import { it, expect } from 'vitest';
 import type { AuthStatus, Dataset } from '@folio/shared';
 import { applyMigrations, testDatabase } from './database';
 import { client, ownerCredentials, memberCredentials, testSecret } from './client';
-import { hashPassword, digest, sign } from '../src/auth';
+import { digest, sign } from '../src/auth';
 
-it('preserves the legacy owner, financial records and sessions while enabling email-based accounts', async () => {
+it('preserves legacy financial records, links by session and revokes old sessions after OTP', async () => {
   const { mf, db } = await testDatabase();
   try {
     await applyMigrations(db, ['0001_initial.sql', '0002_loan_payment_guard.sql']);
-    const passwordHash = await hashPassword(ownerCredentials.password),
+    const passwordHash = 'legacy-hash',
       token = 'a'.repeat(64),
       t = Math.floor(Date.now() / 1000);
     await db.batch([
@@ -49,13 +49,23 @@ it('preserves the legacy owner, financial records and sessions while enabling em
       '0012_flexible_cash.sql',
       '0013_payment_references.sql',
       '0014_account_endings.sql',
+      '0015_mobile_otp.sql',
     ]);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({
       authenticated: true,
-      legacy_owner: true,
-      registration_open: false,
-      user: { id: 1, role: 'admin', email: null },
+      user: { id: 1, role: 'admin', mobile: null },
+    });
+    expect((await owner.request('/snapshot')).status).toBe(403);
+    const oldSession = client(db, owner.cookie);
+    const input = await owner.challenge(ownerCredentials.mobile);
+    expect((await client(db).request('/auth/otp/verify', 'POST', input)).status).toBe(401);
+    await owner.data('/auth/otp/verify', 'POST', input);
+    expect((await oldSession.request('/snapshot')).status).toBe(401);
+    expect((await owner.data<AuthStatus>('/auth/status')).user).toMatchObject({
+      id: 1,
+      mobile: ownerCredentials.mobile,
+      role: 'admin',
     });
     const data = await owner.data<Dataset>('/snapshot');
     expect(data.currency).toBe('INR');
@@ -75,45 +85,17 @@ it('preserves the legacy owner, financial records and sessions while enabling em
       amount: 100,
     });
     expect(JSON.stringify(data)).not.toContain('user_id');
-    expect((await client(db).request('/auth/register', 'POST', memberCredentials)).status).toBe(
-      409,
-    );
-    const legacy = client(db);
-    expect(
-      (await legacy.request('/auth/login', 'POST', { password: ownerCredentials.password })).status,
-    ).toBe(200);
-    await legacy.data('/auth/profile', 'POST', {
-      name: ownerCredentials.name,
-      email: ownerCredentials.email,
-    });
-    expect(
-      (
-        await legacy.request('/auth/profile', 'POST', {
-          name: 'Again',
-          email: 'another@example.test',
-        })
-      ).status,
-    ).toBe(409);
-    expect(
-      (await client(db).request('/auth/login', 'POST', { password: ownerCredentials.password }))
-        .status,
-    ).toBe(401);
-    expect(
-      (
-        await client(db).request('/auth/login', 'POST', {
-          email: ownerCredentials.email,
-          password: ownerCredentials.password,
-        })
-      ).status,
-    ).toBe(200);
+    const later = client(db);
+    await later.signIn(ownerCredentials);
+    expect((await later.data<AuthStatus>('/auth/status')).user?.id).toBe(1);
     const member = client(db);
-    await member.data('/auth/register', 'POST', memberCredentials);
+    await member.signIn(memberCredentials);
     expect((await member.data<Dataset>('/snapshot')).accounts).toEqual([]);
     expect((await owner.data<Dataset>('/snapshot')).accounts).toHaveLength(2);
     expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
     expect(
       await db.prepare('SELECT password_hash FROM users WHERE id=1').first('password_hash'),
-    ).toBe(passwordHash);
+    ).toBe('');
   } finally {
     await mf.dispose();
   }
