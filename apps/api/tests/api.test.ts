@@ -263,6 +263,61 @@ describe('authentication and security', () => {
     await db.prepare('UPDATE sessions SET expires_at=0').run();
     expect((await req('/accounts')).status).toBe(401);
   });
+  it('routes WhatsApp and SMS separately while sharing the mobile cooldown', async ({
+    onTestFinished,
+  }) => {
+    const origin = 'https://foliosmart.app';
+    const prod = { ...env(), ENVIRONMENT: 'production', APP_ORIGIN: origin };
+    const whatsapp = {
+      ...prod,
+      FAST2SMS_API_KEY: 'mock-secret',
+      FAST2SMS_WHATSAPP_OTP_ID: 'wa-template',
+    };
+    const both = { ...whatsapp, FAST2SMS_OTP_ID: 'sms-template' };
+    const status = async (config: typeof prod) =>
+      (await request(origin + '/api/v1/auth/status', {}, config)).json();
+    expect(await status(prod)).toMatchObject({ otp_channels: [] });
+    expect(await status(whatsapp)).toMatchObject({ otp_channels: ['whatsapp'] });
+    expect(await status(both)).toEqual({
+      needs_setup: true,
+      authenticated: false,
+      user: null,
+      otp_channels: ['whatsapp', 'sms'],
+    });
+    const send = (config: typeof prod, channel?: string) =>
+      request(
+        origin + '/api/v1/auth/otp/request',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Finance-Client': 'web',
+            Origin: origin,
+          },
+          body: JSON.stringify({ mobile, channel }),
+        },
+        config,
+      );
+    const vendor = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ return: true }));
+    onTestFinished(() => {
+      vendor.mockRestore();
+    });
+    expect((await send(whatsapp, 'sms')).status).toBe(503);
+    expect((await send(both, 'console')).status).toBe(400);
+    expect(vendor).not.toHaveBeenCalled();
+    const issued = await (await send(both)).json();
+    expect(issued).toMatchObject({ delivery: 'whatsapp' });
+    expect(issued).not.toHaveProperty('test_code');
+    expect((await send(both, 'sms')).status).toBe(429);
+    expect(vendor).toHaveBeenCalledTimes(1);
+    await db.prepare('UPDATE otp_challenges SET sent_at=0').run();
+    expect(await (await send(both, 'sms')).json()).toMatchObject({ delivery: 'sms' });
+    expect(
+      vendor.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).otp_id),
+    ).toEqual(['wa-template', 'sms-template']);
+  });
   it('checks the provider contract and uses Secure, HttpOnly, Strict, host-only production cookies', async ({
     onTestFinished,
   }) => {

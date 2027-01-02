@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import type { Request, Response } from 'express';
-import type { OtpChallenge } from '@folio/shared';
+import type { OtpChallenge, OtpChannel } from '@folio/shared';
 import { sign } from './auth';
 import type { Env } from './types';
 
@@ -13,14 +13,38 @@ export function localDevelopment(env: Env) {
   return env.ENVIRONMENT === 'development' && /^http:\/\/localhost(:\d+)?$/.test(env.APP_ORIGIN);
 }
 
-async function deliver(env: Env, mobile: string, code: string): Promise<OtpChallenge['delivery']> {
-  if (localDevelopment(env) && !env.FAST2SMS_API_KEY && !env.FAST2SMS_OTP_ID) {
+// Only an unconfigured localhost server can use the development delivery path.
+// An empty list means sign-in is unavailable. The first channel is the default.
+export function otpChannels(env: Env): OtpChannel[] | undefined {
+  if (
+    localDevelopment(env) &&
+    !env.FAST2SMS_API_KEY &&
+    !env.FAST2SMS_OTP_ID &&
+    !env.FAST2SMS_WHATSAPP_OTP_ID
+  )
+    return undefined;
+  const channels: OtpChannel[] = [];
+  if (env.FAST2SMS_API_KEY?.trim()) {
+    if (env.FAST2SMS_WHATSAPP_OTP_ID?.trim()) channels.push('whatsapp');
+    if (env.FAST2SMS_OTP_ID?.trim()) channels.push('sms');
+  }
+  return channels;
+}
+
+async function deliver(
+  env: Env,
+  mobile: string,
+  code: string,
+  channel?: OtpChannel,
+): Promise<OtpChallenge['delivery']> {
+  if (localDevelopment(env) && !channel) {
     if (env.OTP_MODE === 'test') return 'test';
     // Development only. Do not send codes to the browser or log phone numbers.
     console.info('Local Folio OTP (5 minutes)', code);
     return 'console';
   }
-  if (!env.FAST2SMS_API_KEY || !env.FAST2SMS_OTP_ID) throw new Error('Missing SMS configuration');
+  const template = channel === 'whatsapp' ? env.FAST2SMS_WHATSAPP_OTP_ID : env.FAST2SMS_OTP_ID;
+  if (!channel || !env.FAST2SMS_API_KEY || !template) throw new Error('Missing OTP configuration');
   const response = await fetch('https://www.fast2sms.com/dev/otp/send', {
     method: 'POST',
     redirect: 'error',
@@ -28,16 +52,16 @@ async function deliver(env: Env, mobile: string, code: string): Promise<OtpChall
     headers: { Authorization: env.FAST2SMS_API_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       mobile,
-      otp_id: env.FAST2SMS_OTP_ID,
+      otp_id: template,
       otp: code,
       otp_length: 6,
       otp_expiry: lifetime / 60,
     }),
   });
-  if (!response.ok) throw new Error('SMS unavailable');
+  if (!response.ok) throw new Error('OTP unavailable');
   const result = (await response.json()) as { return?: boolean };
-  if (result.return !== true) throw new Error('SMS declined');
-  return 'sms';
+  if (result.return !== true) throw new Error('OTP declined');
+  return channel;
 }
 
 // One conditional write reserves a place in each rolling-start 15-minute budget.
@@ -78,7 +102,17 @@ export async function requestOtp(
   res: Response,
   mobile: string,
   binding: string,
+  requested?: OtpChannel,
 ) {
+  const channels = otpChannels(env);
+  if (channels?.length === 0 || (requested && !channels?.includes(requested))) {
+    return res.status(503).json({
+      error: {
+        code: 'OTP_UNAVAILABLE',
+        message: 'This delivery option is unavailable. Refresh and try again later.',
+      },
+    });
+  }
   const now = Math.floor(Date.now() / 1000);
   if (!(await take(env, 'send:' + (req.get('CF-Connecting-IP') ?? 'local'), 20, now)))
     return limited(res);
@@ -117,12 +151,12 @@ export async function requestOtp(
   if (!(await take(env, 'mobile:' + mobile, 5, now))) return limited(res);
   let delivery: OtpChallenge['delivery'];
   try {
-    delivery = await deliver(env, mobile, code);
+    delivery = await deliver(env, mobile, code, requested ?? channels?.[0]);
   } catch {
     // Never copy vendor responses, OTPs, numbers or credentials into errors.
     return res.status(503).json({
       error: {
-        code: 'SMS_UNAVAILABLE',
+        code: 'OTP_UNAVAILABLE',
         message: 'Could not send the code. Try again in a minute.',
       },
     });

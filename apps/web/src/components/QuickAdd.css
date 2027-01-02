@@ -343,6 +343,9 @@ dialog.quick-add {
   }
 }
 @media (max-height: 630px) {
+  dialog.quick-add {
+    max-height: 100dvh;
+  }
   .quick-add .dialog-head {
     padding-block: 5px;
   }

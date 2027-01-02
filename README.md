@@ -23,9 +23,9 @@ npm run dev
 
 Open **http://localhost:5179**. Enter your 10-digit Indian mobile number, select **Send OTP** and enter the six-digit code printed by the local API terminal. New users then enter a display name. The first verified user on an empty development database becomes the administrator. Existing users should [link their workspace](#moving-existing-workspaces-to-mobile-sign-in) before creating a new one. Vite proxies `/api` to the Worker at `127.0.0.1:8787`.
 
-Development and preview bind to `localhost` so the printed browser URL matches `APP_ORIGIN`. Opening `http://127.0.0.1:5179` instead uses a different origin and sign-in writes return 403. Open the `localhost` URL to resolve this. The Worker's local configuration comes from `apps/api/.dev.vars`, not the repository-root `.env`.
+Development and preview bind to `localhost` so the printed browser URL matches `APP_ORIGIN`. Opening `http://127.0.0.1:5179` instead uses a different origin and sign-in writes return 403. Open the `localhost` URL to resolve this. The Worker's local configuration comes from `apps/api/.env`, not the repository-root `.env`.
 
-`local:init` creates `apps/api/.dev.vars` with a random 48-byte session secret and mode `0600`. It leaves an existing environment untouched. The example is [apps/api/.dev.vars.example](apps/api/.dev.vars.example). Secret values must never be committed. Vite has no secrets; `VITE_API_BASE` optionally changes the **same-origin path** from `/api/v1`. Cross-origin API URLs are intentionally rejected so session and CSRF behavior stays predictable.
+`local:init` creates `apps/api/.env` with a random 48-byte session secret and mode `0600`. It migrates a legacy `apps/api/.dev.vars` file, preserving existing values and adding blank OTP fields. If both files exist, merge them into `apps/api/.env` first. The example is [apps/api/.env.example](apps/api/.env.example). Secret values must never be committed. Vite has no secrets; `VITE_API_BASE` optionally changes the **same-origin path** from `/api/v1`. Cross-origin API URLs are intentionally rejected so session and CSRF behavior stays predictable.
 
 For a demo, before entering any real records:
 
@@ -46,7 +46,7 @@ npm run dev
 
 Reset permanently removes the dedicated `apps/api/.wrangler/state` directory, including local users and sessions, and reapplies migrations. It cannot target a remote database. An E2E reset uses a separate `.local/e2e-d1` directory and never resets your development data.
 
-If you change the web port, update `APP_ORIGIN` in `.dev.vars` and `wrangler.toml`, and the Vite port in `apps/web/vite.config.ts`. `API_PROXY_PORT` can override the local proxy target port. Do not run a second server on occupied ports.
+If you change the web port, update `APP_ORIGIN` in `.env` and `wrangler.toml`, and the Vite port in `apps/web/vite.config.ts`. `API_PROXY_PORT` can override the local proxy target port. Do not run a second server on occupied ports.
 
 ## Accounts and the admin monitor
 
@@ -225,15 +225,22 @@ RETURNING id;
 
 The older shared database schema requires values in legacy credential columns. On enrollment Folio replaces those values with a random non-address and an empty, unusable hash. Old credentials for users awaiting enrollment are never accepted by this API. Coordinate both Workers before enrollment because the previous application cannot sign in a linked user.
 
-## SMS setup and deployment
+## WhatsApp and SMS setup and deployment
 
-Use an SMS template from [Fast2SMS Smart OTP](https://www.fast2sms.com/otp-sms) with a single OTP and a five-minute expiry. The API sends the ten-digit number and a random code to the [send endpoint](https://docs.fast2sms.com/reference/send-otp). Folio verifies the code in D1. SMS delivery is a paid provider operation. No SMS inbox permission is needed.
+The API uses [Fast2SMS Smart OTP](https://docs.fast2sms.com/reference/send-otp). Set up separate [WhatsApp](https://www.fast2sms.com/whatsapp-otp-api) and [SMS](https://www.fast2sms.com/otp-sms) templates for a single six-digit code with a five-minute expiry. Folio generates and verifies the code. Each request uses one template. Provider-side fallback can incur another charge. Leave it off if users should control delivery.
 
-1. On each Worker set `FAST2SMS_API_KEY` and `FAST2SMS_OTP_ID` as Cloudflare secrets. Keep the existing independent `SESSION_SECRET` values to preserve signed sessions. For a brand-new production database only, also set `FOLIO_OWNER_MOBILE` to the intended administrator's ten-digit number before first registration. Never expose these values in Vite or commit them to Git.
-2. Back up the shared database. Coordinate the releases of both sites and the account reservations. The main workflow applies pending migrations. The Smart workflow **checks** for the mobile schema, onboarding column and Smart Activity tables. Apply migrations through `0017_smart_inbox.sql` to shared D1 before publishing Smart. Both workflows check for the required secret names before publishing. With missing credentials, production OTP requests fail closed.
-3. Update installed clients, verify delivery with a controlled number, link the existing owner on a signed-in device and check the workspace before inviting other users to sign in. Only the latest code for a number works across the two sites. Use it on the site that requested it.
+1. Run `npm run local:init`. Fill the provider settings in the private `apps/api/.env` and restart the Worker.
 
-For local SMS testing, set both provider values in the private `apps/api/.dev.vars` and restart the Worker. Without them the development Worker on localhost prints a temporary code to its terminal. Reserve `OTP_MODE=test` for disposable loopback tests, which return a generated test code to the test runner. Production ignores this mode.
+   | Setting                    | Purpose                                                        |
+   | -------------------------- | -------------------------------------------------------------- |
+   | `FAST2SMS_API_KEY`         | API key for the Fast2SMS account                               |
+   | `FAST2SMS_WHATSAPP_OTP_ID` | Smart OTP ID for the approved WhatsApp authentication template |
+   | `FAST2SMS_OTP_ID`          | Smart OTP ID for the SMS template                              |
+
+   Set either template ID or both. With both configured, WhatsApp is selected first and users can choose SMS. Codes and send limits are shared across the two channels for each phone number. When all three fields are empty, localhost prints a temporary code in the API terminal. Reserve `OTP_MODE=test` for disposable loopback tests. Production ignores this mode.
+
+2. From a trusted machine signed into Wrangler, run `npm run otp:publish:smart`. It sends only nonempty provider settings to the `folio-finance-smart-api` Worker as Cloudflare secrets. A blank field leaves any existing remote secret in place. To disable a previously configured channel, remove its template secret from the Worker separately. Keep each Worker's existing `SESSION_SECRET` private. Configure the main Worker independently. Only a brand-new production database needs `FOLIO_OWNER_MOBILE` for initial registration. Never include these values in Vite, a commit or an APK.
+3. Follow the [Smart release steps](#smart-branch-deployment) to back up and migrate shared D1 and publish. Verify actual delivery with a controlled number before inviting users. Link the existing owner on a signed-in device or arrange an account reservation before signing into a new hostname. A code only works on the site that requested it.
 
 ## What you can do
 
@@ -423,10 +430,10 @@ The D1 placeholder was replaced in the single existing binding, following the re
 - D1 database: **folio-finance**, bound as **DB**. The original placeholder in the single existing binding has been replaced with the actual production resource identifier, following this README's original replacement convention. The identifier is not a secret; no credentials belong in the configuration.
 - Pages project: **folio-finance**, configured in `apps/web/wrangler.toml`, output `apps/web/dist`, production branch **main**.
 - Production origin: **https://fin.gururajhr.in**, with `ENVIRONMENT=production`. The frontend API base remains the relative path **/api/v1**. Session cookies are `__Host-folio_session`, Secure, HttpOnly, SameSite=Strict, Path `/`, with no Domain.
-- Required Worker secrets are **SESSION_SECRET**, **FAST2SMS_API_KEY** and **FAST2SMS_OTP_ID**. See [SMS setup and deployment](#sms-setup-and-deployment) for first-run configuration.
+- Mobile sign-in requires **SESSION_SECRET**, **FAST2SMS_API_KEY** and at least one of **FAST2SMS_WHATSAPP_OTP_ID** or **FAST2SMS_OTP_ID**. See [WhatsApp and SMS setup and deployment](#whatsapp-and-sms-setup-and-deployment) for first-run configuration.
 - Future Pages preview branches intentionally have **no API service binding**, so they cannot use production financial records. Configure an isolated staging API before enabling preview functionality.
 
-Local development continues to use `apps/api/.dev.vars` and `--local`. Updating the D1 resource ID changes the local binding identity; retain a backup of any existing local records before changing local database configuration. The production migration process never uploads the local demo database.
+Local development continues to use `apps/api/.env` and `--local`. Updating the D1 resource ID changes the local binding identity; retain a backup of any existing local records before changing local database configuration. The production migration process never uploads the local demo database.
 
 After verifying the intended account with `npx wrangler whoami`, production maintenance commands are:
 

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   mobileSchema,
+  type OtpChannel,
   type OtpChallenge,
   type OtpResult,
   type Dataset,
@@ -176,11 +177,14 @@ export function App() {
     </>
   );
 }
+const channelNames = { whatsapp: 'WhatsApp', sms: 'SMS' };
+
 function Auth({ status }: { status: AuthStatus }) {
   const { pathname } = useLocation(),
     navigate = useNavigate(),
     qc = useQueryClient();
   const [mobile, setMobile] = useState(''),
+    [preferred, setPreferred] = useState<OtpChannel>(),
     [code, setCode] = useState(''),
     [challenge, setChallenge] = useState<OtpChallenge>(),
     [ticket, setTicket] = useState(''),
@@ -189,6 +193,9 @@ function Auth({ status }: { status: AuthStatus }) {
     [error, setError] = useState(''),
     [pending, setPending] = useState(false);
   const linking = status.user !== null;
+  const channels = status.otp_channels;
+  const channel = preferred && channels?.includes(preferred) ? preferred : channels?.[0];
+  const unavailable = channels?.length === 0 && !challenge;
   // The single-use registration ticket stays in memory and is discarded on Back.
   useEffect(() => {
     if (pathname !== '/welcome') setTicket('');
@@ -212,7 +219,10 @@ function Auth({ status }: { status: AuthStatus }) {
   async function send() {
     const number = mobileSchema.safeParse(mobile);
     if (!number.success) throw new Error('Enter a valid 10-digit Indian mobile number.');
-    const result = await api<OtpChallenge>('/auth/otp/request', 'POST', { mobile: number.data });
+    const result = await api<OtpChallenge>('/auth/otp/request', 'POST', {
+      mobile: number.data,
+      channel,
+    });
     setMobile(number.data);
     setChallenge(result);
     setCode('');
@@ -238,6 +248,7 @@ function Auth({ status }: { status: AuthStatus }) {
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (unavailable) return;
     void perform(async () => {
       if (!challenge) return send();
       const result = await api<OtpResult>('/auth/otp/verify', 'POST', {
@@ -304,86 +315,125 @@ function Auth({ status }: { status: AuthStatus }) {
         </div>
         <form className="auth-form" onSubmit={submit}>
           <SmartSiteNotice />
-          <div className="eyebrow">{linking ? 'ACCOUNT UPDATE' : 'SECURE SIGN-IN'}</div>
-          <h2>
-            {challenge
-              ? 'Enter your OTP'
-              : linking
-                ? 'Link your mobile'
-                : status.needs_setup
-                  ? 'Set up ' + productName
-                  : 'Sign in to ' + productName}
-          </h2>
-          <p aria-live="polite">
-            {challenge
-              ? challenge.delivery === 'console'
-                ? `Your code for +91 ${mobile} is in the local API terminal. It expires in ${challenge.expires_in / 60} minutes.`
-                : `We sent a six-digit code to +91 ${mobile}. It expires in ${challenge.expires_in / 60} minutes.`
-              : linking
-                ? `Verify a mobile number to keep using ${status.user?.name}’s workspace. This signs out other devices.`
-                : 'Use your mobile number to sign in or create a new account.'}
-          </p>
-          {challenge ? (
-            <label className="field">
-              <span>One-time code</span>
-              <input
-                key={challenge.challenge_id}
-                className="otp-code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                autoFocus
-                required
-                pattern="[0-9]{6}"
-                maxLength={6}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                placeholder="000000"
-              />
-            </label>
+          {unavailable ? (
+            <>
+              <div className="eyebrow">{productName}</div>
+              <h2>Sign-in is temporarily unavailable</h2>
+              <p role="status">We’re setting up mobile verification. Please try again later.</p>
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => void qc.invalidateQueries({ queryKey: ['auth'] })}
+              >
+                Check again
+              </button>
+            </>
           ) : (
-            <div className="field">
-              <label htmlFor="sign-in-mobile">Mobile number</label>
-              <div className="auth-mobile-input">
-                <span aria-hidden="true">+91</span>
-                <input
-                  id="sign-in-mobile"
-                  name="mobile"
-                  type="tel"
-                  autoComplete="tel-national"
-                  inputMode="tel"
-                  required
-                  value={mobile}
-                  onChange={(e) => setMobile(e.target.value)}
-                  maxLength={24}
-                  placeholder="10-digit mobile number"
-                />
-              </div>
-            </div>
-          )}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <button
-            className="btn primary auth-submit"
-            disabled={pending || !navigator.onLine || (!!challenge && code.length !== 6)}
-          >
-            {pending ? (
-              <>
-                <Loader2 size={18} className="spin" /> Please wait…
-              </>
-            ) : challenge ? (
-              linking ? (
-                'Verify and link'
+            <>
+              <div className="eyebrow">{linking ? 'ACCOUNT UPDATE' : 'SECURE SIGN-IN'}</div>
+              <h2>
+                {challenge
+                  ? 'Enter your OTP'
+                  : linking
+                    ? 'Link your mobile'
+                    : status.needs_setup
+                      ? 'Set up ' + productName
+                      : 'Sign in to ' + productName}
+              </h2>
+              <p aria-live="polite">
+                {challenge
+                  ? challenge.delivery === 'console'
+                    ? `Your code for +91 ${mobile} is in the local API terminal. It expires in ${challenge.expires_in / 60} minutes.`
+                    : `We sent a six-digit code to +91 ${mobile}${challenge.delivery === 'test' ? '' : ' via ' + channelNames[challenge.delivery]}. It expires in ${challenge.expires_in / 60} minutes.`
+                  : linking
+                    ? `Verify a mobile number to keep using ${status.user?.name}’s workspace. This signs out other devices.`
+                    : channels?.length === 1 && channel
+                      ? `We’ll send a code via ${channelNames[channel]} to sign you in or create your account.`
+                      : 'Use your mobile number to sign in or create a new account.'}
+              </p>
+              {challenge ? (
+                <label className="field">
+                  <span>One-time code</span>
+                  <input
+                    key={challenge.challenge_id}
+                    className="otp-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    required
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                  />
+                </label>
               ) : (
-                'Verify OTP'
-              )
-            ) : (
-              'Send OTP'
-            )}
-            <ArrowUpRight size={18} />
-          </button>
+                <div className="field">
+                  <label htmlFor="sign-in-mobile">Mobile number</label>
+                  <div className="auth-mobile-input">
+                    <span aria-hidden="true">+91</span>
+                    <input
+                      id="sign-in-mobile"
+                      name="mobile"
+                      type="tel"
+                      autoComplete="tel-national"
+                      inputMode="tel"
+                      required
+                      value={mobile}
+                      onChange={(e) => setMobile(e.target.value)}
+                      maxLength={24}
+                      placeholder="10-digit mobile number"
+                    />
+                  </div>
+                </div>
+              )}
+              {!challenge && channels && channels.length > 1 && (
+                <fieldset className="otp-channels" disabled={pending}>
+                  <legend>Send code via</legend>
+                  {channels.map((option) => (
+                    <label key={option}>
+                      <input
+                        type="radio"
+                        name="channel"
+                        value={option}
+                        checked={channel === option}
+                        onChange={() => {
+                          setPreferred(option);
+                          setError('');
+                        }}
+                      />
+                      {channelNames[option]}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <button
+                className="btn primary auth-submit"
+                disabled={pending || !navigator.onLine || (!!challenge && code.length !== 6)}
+              >
+                {pending ? (
+                  <>
+                    <Loader2 size={18} className="spin" /> Please wait…
+                  </>
+                ) : challenge ? (
+                  linking ? (
+                    'Verify and link'
+                  ) : (
+                    'Verify OTP'
+                  )
+                ) : (
+                  'Send OTP'
+                )}
+                <ArrowUpRight size={18} />
+              </button>
+            </>
+          )}
           <div className="auth-options">
             {challenge && (
               <button
@@ -397,7 +447,9 @@ function Auth({ status }: { status: AuthStatus }) {
             )}
             {challenge && (
               <button className="text-btn" type="button" disabled={pending} onClick={restart}>
-                Change number
+                {channels && channels.length > 1
+                  ? 'Change number or delivery method'
+                  : 'Change number'}
               </button>
             )}
             {linking && (

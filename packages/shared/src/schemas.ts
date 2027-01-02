@@ -311,12 +311,15 @@ export const mobileSchema = z
   .max(24)
   .transform((value) => value.replace(/[ -]/g, '').replace(/^(?:\+?91|0)(?=[6-9]\d{9}$)/, ''))
   .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number.'));
-export const otpRequestInput = z.object({ mobile: mobileSchema }).strict();
-export const otpVerifyInput = otpRequestInput.extend({
+const mobileInput = z.object({ mobile: mobileSchema }).strict();
+const otpChannel = z.enum(['whatsapp', 'sms']);
+export type OtpChannel = z.infer<typeof otpChannel>;
+export const otpRequestInput = mobileInput.extend({ channel: otpChannel.optional() });
+export const otpVerifyInput = mobileInput.extend({
   challenge_id: z.string().uuid(),
   code: z.string().regex(/^\d{6}$/),
 });
-export const registrationInput = otpRequestInput.extend({
+export const registrationInput = mobileInput.extend({
   name: text,
   ticket: z.string().uuid(),
 });
@@ -349,7 +352,7 @@ export type OtpChallenge = {
   challenge_id: string;
   resend_after: number;
   expires_in: number;
-  delivery: 'sms' | 'console' | 'test';
+  delivery: OtpChannel | 'console' | 'test';
 };
 export type OtpResult = { ok: true } | { ticket: string };
 export type User = {
@@ -361,6 +364,7 @@ export type User = {
   last_login_at: string | null;
 };
 export type AuthStatus = {
+  otp_channels?: OtpChannel[];
   needs_setup: boolean;
   authenticated: boolean;
   user: (User & { onboarding?: Onboarding }) | null;

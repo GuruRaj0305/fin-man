@@ -12,7 +12,7 @@ import {
 } from '@folio/shared';
 import type { Env } from './types';
 import { sign, createSession, readSession, clearSession } from './auth';
-import { consumeOtp, localDevelopment, requestOtp } from './otp';
+import { consumeOtp, localDevelopment, otpChannels, requestOtp } from './otp';
 
 export function createAuthRoutes(env: Env) {
   const routes = Router({ caseSensitive: true, strict: true });
@@ -47,6 +47,7 @@ export function createAuthRoutes(env: Env) {
     return res.json({
       needs_setup: !session && !(await env.DB.prepare('SELECT id FROM users WHERE id=1').first()),
       authenticated: !!session,
+      otp_channels: otpChannels(env),
       user:
         session && preferences
           ? { ...session.user, onboarding: onboardingInput.parse(JSON.parse(preferences)) }
@@ -55,11 +56,11 @@ export function createAuthRoutes(env: Env) {
   });
 
   routes.post('/auth/otp/request', async (req, res) => {
-    const { mobile } = otpRequestInput.parse(req.body);
+    const { mobile, channel } = otpRequestInput.parse(req.body);
     const session = await readSession(req, res, env);
     if (session?.user.mobile)
       return fail(res, 'SIGNED_IN', 'Sign out before switching accounts.', 409);
-    return requestOtp(env, req, res, mobile, session?.key ?? 'login');
+    return requestOtp(env, req, res, mobile, session?.key ?? 'login', channel);
   });
 
   routes.post('/auth/otp/verify', async (req, res) => {

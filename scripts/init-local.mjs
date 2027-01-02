@@ -1,12 +1,40 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-const path = fileURLToPath(new URL('../apps/api/.dev.vars', import.meta.url));
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { parseEnv } from 'node:util';
+const path = new URL('../apps/api/.env', import.meta.url);
+const legacy = new URL('.dev.vars', path);
+const template = readFileSync(new URL('.env.example', path), 'utf8');
+if (existsSync(legacy)) {
+  if (existsSync(path))
+    throw new Error(
+      'Both apps/api/.dev.vars and .env exist. Merge them into .env before starting Wrangler.',
+    );
+  renameSync(legacy, path);
+}
 if (!existsSync(path)) {
   writeFileSync(
     path,
-    `SESSION_SECRET=${randomBytes(48).toString('hex')}\nAPP_ORIGIN=http://localhost:5179\nENVIRONMENT=development\n`,
-    { mode: 0o600 },
+    template.replace(/^SESSION_SECRET=.*/m, 'SESSION_SECRET=' + randomBytes(48).toString('hex')),
+    { mode: 0o600, flag: 'wx' },
   );
-  console.log('Created a private random local session secret.');
-} else console.log('Local environment already exists.');
+} else {
+  chmodSync(path, 0o600);
+  const current = parseEnv(readFileSync(path, 'utf8'));
+  const missing = Object.keys(parseEnv(template)).filter(
+    (key) => key.startsWith('FAST2SMS_') && !(key in current),
+  );
+  if (missing.length)
+    appendFileSync(
+      path,
+      '\n# Fast2SMS Smart OTP templates (optional on localhost)\n' +
+        missing.map((key) => key + '=\n').join(''),
+    );
+}
+console.log('Private local settings are ready in apps/api/.env.');

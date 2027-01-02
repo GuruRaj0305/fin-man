@@ -199,10 +199,10 @@
   .workspace-setup .smart-site-notice {
     margin-bottom: 10px;
   }
-  .workspace-setup .smart-site-notice + h1 {
+  .workspace-setup:not(.first-steps) main > h1 {
     margin-bottom: 12px;
   }
-  .workspace-setup .smart-site-notice + h1 + p {
+  .workspace-setup:not(.first-steps) main > h1 + p {
     display: none;
   }
   .profile-identity.setup-preview {

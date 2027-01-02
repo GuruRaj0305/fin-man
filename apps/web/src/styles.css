@@ -693,6 +693,39 @@
   }
 }
 
+.otp-channels {
+  display: flex;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0 0 12px;
+}
+.otp-channels legend {
+  font-size: var(--type-label);
+  margin-bottom: 8px;
+}
+.otp-channels label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  gap: 6px;
+  font-size: var(--type-label);
+  font-weight: 550;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.otp-channels label:has(:checked) {
+  border-color: var(--green);
+  background: var(--hover);
+  color: var(--green);
+}
+.otp-channels input {
+  accent-color: var(--green);
+}
 .auth-options {
   display: flex;
   flex-direction: column;
@@ -3661,6 +3694,9 @@ dialog::backdrop {
   }
 }
 @media (max-width: 760px) {
+  html {
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
   .app-layout
     input:where(
       :not([type='checkbox'], [type='radio'], .amount-input input, .keypad-display input)
@@ -3711,6 +3747,10 @@ dialog::backdrop {
   }
   .breadcrumb {
     gap: 9px;
+    min-width: 0;
+  }
+  .breadcrumb .icon-btn {
+    flex-shrink: 0;
   }
   .breadcrumb > span,
   .breadcrumb > strong {
@@ -3718,7 +3758,9 @@ dialog::backdrop {
   }
   .breadcrumb .brand {
     color: var(--text);
-    font-size: 23px;
+    font-size: clamp(18px, 5.6vw, 23px);
+    white-space: normal;
+    min-width: 0;
     letter-spacing: -1px;
     min-height: 44px;
   }
@@ -4109,6 +4151,27 @@ dialog::backdrop {
   .auth-form-side {
     padding-left: 25px;
     padding-right: 25px;
+  }
+}
+@media (max-width: 380px) {
+  .topbar {
+    padding-inline: 8px;
+  }
+  .header-actions {
+    gap: 0;
+  }
+  .header-divider {
+    display: none;
+  }
+  .auth-form-side {
+    padding-block: 85px 55px;
+  }
+  .auth-form h2 {
+    font-size: 27px;
+  }
+  .auth-form > p {
+    line-height: 1.5;
+    margin: 10px 0 18px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

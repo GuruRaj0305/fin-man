@@ -23,6 +23,7 @@
     "mobile:reserve:local": "node scripts/reserve-mobile.mjs",
     "db:seed:local": "node scripts/local-db.mjs seed",
     "db:reset:local": "node scripts/local-db.mjs reset",
+    "otp:publish:smart": "node scripts/publish-smart-otp.mjs",
     "local:init": "node scripts/init-local.mjs"
   },
   "devDependencies": {

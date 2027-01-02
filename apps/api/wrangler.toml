@@ -14,7 +14,7 @@ database_id = "f16c77c7-bd64-479d-8f4d-109afbf727c8"
 migrations_dir = "migrations"
 
 [vars]
-# Local HTTP settings remain in the gitignored .dev.vars file.
+# Local HTTP settings remain in the gitignored .env file.
 APP_ORIGIN = "https://fin.gururajhr.in"
 ENVIRONMENT = "production"
 

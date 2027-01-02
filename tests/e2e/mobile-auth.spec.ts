@@ -167,3 +167,43 @@ test('sign out from Transactions shows a failure and lets the user retry', async
   await signOut.tap();
   await expect(page.getByRole('heading', { name: 'Sign in to Folio' })).toBeVisible();
 });
+
+test('offers only configured OTP channels and sends just one request on the chosen channel', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const channels: string[] = [];
+  const sends: string[] = [];
+  await page.route('**/auth/status', (route) =>
+    route.fulfill({
+      json: { authenticated: false, user: null, needs_setup: false, otp_channels: channels },
+    }),
+  );
+  await page.route('**/auth/otp/request', (route) => {
+    const { channel } = route.request().postDataJSON();
+    sends.push(channel);
+    return route.fulfill({
+      json: { challenge_id: 'fixture', delivery: channel, expires_in: 300, resend_after: 60 },
+    });
+  });
+  await page.goto('/');
+  await expect(
+    page.getByRole('heading', { name: 'Sign-in is temporarily unavailable' }),
+  ).toBeVisible();
+  await expect(page.getByLabel('Mobile number')).toHaveCount(0);
+  channels.push('whatsapp', 'sms');
+  await page.getByRole('button', { name: 'Check again' }).tap();
+  await expect(page.getByRole('radio', { name: 'WhatsApp' })).toBeChecked();
+  await page.getByLabel('Mobile number').fill('8000000094');
+  const send = page.getByRole('button', { name: 'Send OTP', exact: true });
+  await expect(send).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('radio', { name: 'SMS' }).check();
+  await send.tap();
+  await expect(page.getByText(/via SMS/)).toBeVisible();
+  await page.getByRole('button', { name: 'Change number or delivery method' }).tap();
+  await page.getByRole('radio', { name: 'WhatsApp' }).check();
+  await send.tap();
+  await expect(page.getByText(/via WhatsApp/)).toBeVisible();
+  expect(sends).toEqual(['sms', 'whatsapp']);
+});
