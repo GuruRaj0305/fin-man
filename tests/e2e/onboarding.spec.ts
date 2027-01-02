@@ -13,6 +13,7 @@ const screenshot = (page: Page, name: string) =>
 test('new profile, interests, first balance and first transaction lead to a personalized dashboard', async ({
   page,
   browser,
+  baseURL,
 }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/');
@@ -54,7 +55,7 @@ test('new profile, interests, first balance and first transaction lead to a pers
   await page.keyboard.press('Escape');
   await button(page, 'Dismiss').click();
   await expect(guide(page)).toBeHidden();
-  const other = await browser.newContext({ baseURL: 'http://localhost:5174' });
+  const other = await browser.newContext({ baseURL });
   try {
     const second = await other.newPage();
     await second.goto('/');

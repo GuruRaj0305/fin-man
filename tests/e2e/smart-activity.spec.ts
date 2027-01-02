@@ -258,6 +258,7 @@ test('a screenshot missing an amount can be corrected before review', async ({ p
 });
 test('automatically reviews a screenshot locally and receives text through the installed app share target', async ({
   page,
+  baseURL,
 }) => {
   const { dialog, panel, click, snapshot } = await workspace(page, 234);
   const policy = readFileSync('apps/web/public/_headers', 'utf8').match(
@@ -271,8 +272,9 @@ test('automatically reviews a screenshot locally and receives text through the i
     });
   });
   const external: string[] = [];
+  const origin = new URL(baseURL!).origin;
   page.on('request', (request) => {
-    if (/^https?:/.test(request.url()) && !request.url().startsWith('http://localhost:5174/'))
+    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== origin)
       external.push(request.url());
   });
   await page.goto('/transactions');

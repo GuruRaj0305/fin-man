@@ -323,6 +323,7 @@ test('budget warnings, reports and responsive visual review', async ({ page }) =
 test('self-registration isolates workspaces and the admin monitor lists current users', async ({
   page,
   browser,
+  baseURL,
 }) => {
   await login(page);
   await page.getByRole('link', { name: 'Admin monitor', exact: true }).click();
@@ -349,7 +350,7 @@ test('self-registration isolates workspaces and the admin monitor lists current 
   await expect(page.getByText('Member private bank', { exact: true })).toBeVisible();
   await page.goto('/admin/users');
   await expect(page.getByRole('alert')).toContainText('Administrator access is required.');
-  const adminContext = await browser.newContext({ baseURL: 'http://localhost:5174' });
+  const adminContext = await browser.newContext({ baseURL });
   try {
     const admin = await adminContext.newPage();
     await login(admin);
@@ -390,9 +391,12 @@ test('one saved currency updates all screens and forms while preserving amounts'
 }) => {
   await login(page);
   const before: Dataset = await (await page.request.get('/api/v1/snapshot')).json();
-  const month = localDate().slice(0, 7);
+  const timeZone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const today = localDate(new Date(), timeZone);
   const viewBefore = await (
-    await page.request.get(`/api/v1/overview?month=${month}&today=${localDate()}`)
+    await page.request.get(`/api/v1/overview?month=${today.slice(0, 7)}&today=${today}`, {
+      headers: { 'X-Finance-Timezone': timeZone },
+    })
   ).json();
   await page.goto('/settings');
   await expect(page.getByLabel('Currency', { exact: true })).toHaveCount(1);
@@ -584,7 +588,7 @@ for (const width of [1440, 390]) {
     await expect(categorySearch).toHaveValue('Rent');
     await expect(page.getByRole('listbox')).toHaveCount(0);
     const accountTab = await openCreation('Create account', 'A new account');
-    await expect(accountTab).toHaveURL('http://localhost:5174/accounts?new=1');
+    await expect(accountTab).toHaveURL('/accounts?new=1');
     const accountName = `New tab account ${width}`;
     await accountTab.getByLabel('Account name', { exact: true }).fill(accountName);
     await finish(accountTab);
@@ -629,7 +633,7 @@ for (const width of [1440, 390]) {
     }
     await page.getByRole('dialog').getByRole('button', { name: 'income', exact: true }).click();
     const incomeTab = await openCreation('Create category', 'Add a category');
-    await expect(incomeTab).toHaveURL('http://localhost:5174/settings?new-category=income');
+    await expect(incomeTab).toHaveURL('/settings?new-category=income');
     await expect(incomeTab.getByLabel('Type', { exact: true })).toHaveValue('income');
     const incomeName = `New tab income ${width}`;
     await incomeTab.getByLabel('Name', { exact: true }).fill(incomeName);
