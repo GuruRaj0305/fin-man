@@ -1,7 +1,15 @@
 import { SmartActivity } from '../smart/SmartActivity';
-import { useDeferredValue, useState } from 'react';
+import { useDeferredValue, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search, Download, Eye, Pencil, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  Search,
+  Download,
+  Eye,
+  Pencil,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   isIncoming,
   transactionLabels,
@@ -35,6 +43,8 @@ export function TransactionList({
   statements?: { date: string; from: string }[];
 }) {
   const { data, user } = useWorkspace(),
+    filtersId = useId(),
+    [showFilters, setShowFilters] = useState(false),
     [search, setSearch] = useState(''),
     deferred = useDeferredValue(search),
     [from, setFrom] = useState(''),
@@ -46,6 +56,7 @@ export function TransactionList({
     [details, setDetails] = useState<TransactionWithBalances | null>(null),
     [edit, setEdit] = useState<Transaction | true | null>(null),
     [exportError, setExportError] = useState('');
+  const filterCount = [from, to, account, category, type].filter(Boolean).length;
   const selectedAccount = data.accounts.find((account) => account.id === scopedAccountId),
     effectiveAccountId = scopedAccountId ?? account;
   const query = new URLSearchParams({
@@ -122,16 +133,41 @@ export function TransactionList({
             }
           />
         )}
-        <div className="filter-toolbar">
+        <div className="filter-toolbar transaction-toolbar">
           <label className="search-input">
             <Search size={17} />
             <input
               aria-label="Search transactions"
-              placeholder="Search notes, tags, categories, transaction IDs…"
+              placeholder="Search notes, tags or IDs…"
               value={search}
               onChange={(e) => update(setSearch, e.target.value)}
             />
           </label>
+          <button
+            type="button"
+            className="btn secondary mobile-only"
+            aria-expanded={showFilters}
+            aria-controls={filtersId}
+            onClick={() => setShowFilters(!showFilters)}
+          >
+            <SlidersHorizontal size={16} /> Filters{filterCount > 0 && ` (${filterCount})`}
+          </button>
+          {filterCount > 0 && (
+            <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                setFrom('');
+                setTo('');
+                setAccount('');
+                setCategory('');
+                setType('');
+                setPage(1);
+              }}
+            >
+              Clear filters
+            </button>
+          )}
           <button
             className="btn secondary"
             onClick={async () => {
@@ -146,7 +182,10 @@ export function TransactionList({
             Export CSV
           </button>
         </div>
-        <div className={`filters${scopedAccountId ? ' account-transaction-filters' : ''}`}>
+        <div
+          id={filtersId}
+          className={`filters${scopedAccountId ? ' account-transaction-filters' : ''}${showFilters ? ' is-open' : ''}`}
+        >
           <label>
             From
             <input
@@ -241,11 +280,7 @@ export function TransactionList({
           <ErrorState error={transactions.error} />
         ) : transactions.data.data.length ? (
           <>
-            <div
-              className={
-                selectedAccount?.card ? 'table-scroll credit-transactions' : 'table-scroll'
-              }
-            >
+            <div className="table-scroll transaction-table">
               <table>
                 <thead>
                   <tr>

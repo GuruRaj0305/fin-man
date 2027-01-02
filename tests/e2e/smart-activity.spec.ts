@@ -134,6 +134,56 @@ async function paymentImage(page: Page, message: string) {
   }, message);
   return { name: 'payment.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
 }
+test('the same merchant can use a bank, then a card, then a receipt with no account details', async ({
+  page,
+}) => {
+  const { api, bank, dialog, panel, capture, click, approve, snapshot } = await workspace(
+    page,
+    244,
+  );
+  const card = await api<Account>('/accounts', {
+    name: 'Travel',
+    type: 'credit_card',
+    card: {
+      statement_day: 5,
+      due_day: 12,
+      last_four: '3456',
+      credit_limit: 100000,
+      opening_date: '2025-01-01',
+    },
+  });
+  await page.goto('/transactions');
+  await capture('Paid ₹100 to City Bus from Everyday');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Transport');
+  await approve();
+
+  const open = panel.getByRole('button', { name: 'Smart Add', exact: true });
+  const upload = dialog.getByLabel('Choose payment screenshot');
+  await open.tap();
+  await upload.setInputFiles({
+    name: 'rupee-3.png',
+    mimeType: 'image/png',
+    buffer: readFileSync(new URL('./fixtures/rupee-3.png', import.meta.url)),
+  });
+  await expect(dialog.locator('.smart-preview')).toContainText('Travel · ••3456 · Transport');
+  await approve();
+
+  await open.tap();
+  await upload.setInputFiles(await paymentImage(page, 'Paid INR 250 to City Bus'));
+  await expect(dialog).toContainText('Which account did you pay from?');
+  await expect(dialog.getByRole('button', { name: 'Approve payment' })).toBeHidden();
+  await click('Everyday');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Transport');
+  await approve();
+  expect((await snapshot()).transactions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ amount: 10000, account_id: bank.id }),
+      expect.objectContaining({ amount: 300, account_id: card.id }),
+      expect.objectContaining({ amount: 25000, account_id: bank.id }),
+    ]),
+  );
+});
+
 test('the scan fills Smart Add and can be cancelled while the reader loads', async ({ page }) => {
   const { dialog, panel, click, snapshot } = await workspace(page, 243);
   // Hold the first worker request so the loading state is deterministic on fast devices.
@@ -200,6 +250,8 @@ test('a screenshot missing an amount can be corrected before review', async ({ p
   await expect(message).toHaveValue(/Uber/);
   await message.fill('Paid INR 250 to Uber');
   await click('Review payment');
+  await expect(dialog).toContainText('Which account did you pay from?');
+  await click('Everyday');
   await expect(dialog.locator('.smart-preview')).toContainText('₹250.00');
   await expect(dialog.locator('.smart-label')).toContainText('Screenshot');
   expect((await snapshot()).transactions).toHaveLength(0);
@@ -228,7 +280,8 @@ test('automatically reviews a screenshot locally and receives text through the i
   await dialog
     .getByLabel('Choose payment screenshot')
     .setInputFiles(await paymentImage(page, 'Paid INR 250.00 to Uber'));
-  await expect(dialog.locator('.smart-preview')).toContainText('₹250.00');
+  await expect(dialog.locator('.payment-context')).toContainText('₹250.00');
+  await expect(dialog).toContainText('Which account did you pay from?');
   await expect(dialog.locator('.smart-label')).toContainText('Screenshot');
   await click('Close dialog');
   await expect(dialog).toBeHidden();
@@ -256,24 +309,24 @@ test('automatically reviews a screenshot locally and receives text through the i
   );
   expect(page.url()).not.toContain('Swiggy');
   await click('Review payment');
+  await click('Everyday');
   await expect(dialog.locator('.smart-preview')).toContainText('₹360.00');
   await page.screenshot({ path: '.local/qa/smart-review.png' });
   expect((await snapshot()).transactions).toHaveLength(0);
   expect(external).toEqual([]);
 });
-test('respects disabled learning and isolates pending suggestions on a shared browser', async ({
+test('learns automatically and keeps matches and drafts private on a shared browser', async ({
   page,
 }) => {
   const { api, bank, dialog, panel, click, capture, approve } = await workspace(page, 236);
   await page.goto('/transactions');
-  await panel.getByRole('button', { name: 'Smart Activity settings' }).tap();
-  await dialog.getByRole('checkbox', { name: /Remember/ }).uncheck();
-  await click('Save preferences');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Smart Activity settings' })).toHaveCount(0);
   await capture('INR 37 debited from A/c XX2891 to Swiggy');
   await dialog.getByRole('button', { name: bank.name, exact: true }).tap();
   await approve();
   await capture('INR 45 debited from A/c XX2891 to Uber');
-  await expect(dialog).toContainText('Which account did you pay from?');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Transport');
   await click('Close dialog');
   await expect(panel).toContainText('Uber');
   await api('/auth/logout', {});
@@ -281,11 +334,15 @@ test('respects disabled learning and isolates pending suggestions on a shared br
   await page.reload();
   await expect(second.panel).toContainText('Turn a message');
   await expect(second.panel).not.toContainText('Uber');
-  await second.panel.getByRole('button', { name: 'Smart Activity settings' }).tap();
-  await expect(second.dialog.getByRole('checkbox', { name: /Remember/ })).toBeChecked();
+  await second.capture('INR 55 debited from A/c XX2891 to Uber');
+  await expect(second.dialog).toContainText('Which account did you pay from?');
+  await second.click('Everyday');
+  await second.approve();
+  await second.capture('INR 65 debited from A/c XX2891 to Swiggy');
+  await expect(second.dialog.locator('.smart-preview')).toContainText('Everyday · Food');
 });
 test('approves collections, EMI splits and SIPs through the original ledgers', async ({ page }) => {
-  const { api, dialog, capture, approve, snapshot } = await workspace(page, 235);
+  const { api, dialog, click, capture, approve, snapshot } = await workspace(page, 235);
   const date = localDate(new Date(), 'Asia/Kolkata');
   const loan = await api<Account>('/accounts', {
     name: 'Phone loan',
@@ -305,6 +362,7 @@ test('approves collections, EMI splits and SIPs through the original ledgers', a
     ['Paid 1500 for Index fund SIP UTR 001000113', 'Investment purchase'],
   ]) {
     await capture(text);
+    if (kind !== 'Investment purchase') await click('Everyday');
     await expect(dialog.locator('.smart-preview')).toContainText(kind);
     if (kind !== 'Investment purchase')
       await expect(dialog.locator('.smart-preview')).toContainText(loan.name);
@@ -534,4 +592,134 @@ test('checks both receipt totals and keeps the rupee sign out of the digits', as
   expect((await snapshot()).transactions).toMatchObject([
     { amount: 300, note: 'City Bus', date: '2025-12-30', payment_reference: '123456789012' },
   ]);
+});
+
+test('restores pending payments and learns across browsers without setup', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { panel, dialog, click, capture, approve, snapshot } = await workspace(page, 245);
+  const writes: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(r.postData() ?? '');
+  });
+  await page.goto('/transactions');
+  await capture('INR 123 debited from A/c XX0199 to Swiggy. Avl bal INR 991122');
+  await click('Everyday');
+  await approve();
+  await capture('Paid ₹90 to Uber');
+  await click('Keep for later');
+  await expect(dialog).toBeHidden();
+  await expect(panel).toContainText('Uber');
+  expect(writes.join(' ')).not.toContain('991122');
+  expect(writes.join(' ')).not.toContain('debited from');
+  expect(
+    await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name)),
+  ).not.toContain('folio-activity');
+
+  const clean = await browser.newContext({ baseURL });
+  try {
+    await clean.addCookies(await page.context().cookies());
+    const fresh = await clean.newPage();
+    await fresh.goto('/transactions');
+    const activity = fresh.getByRole('region', { name: 'Smart Activity' });
+    await expect(activity).toContainText('Uber');
+    await activity.getByRole('button', { name: 'Smart Add', exact: true }).click();
+    const modal = fresh.getByRole('dialog');
+    await modal
+      .getByLabel('Payment message or sentence')
+      .fill('INR 200 debited from A/c XX0199 to Swiggy');
+    await modal.getByRole('button', { name: 'Review payment' }).click();
+    await expect(modal.locator('.smart-preview')).toContainText('Everyday · Food');
+    await modal.getByRole('button', { name: 'Edit details' }).click();
+    await modal.getByRole('button', { name: /Category.*Food/ }).click();
+    await modal.getByRole('button', { name: 'Shopping', exact: true }).click();
+    await modal.getByRole('button', { name: 'Approve payment' }).click();
+    await expect(modal).toBeHidden();
+  } finally {
+    await clean.close();
+  }
+  await page.reload();
+  await capture('INR 201 debited from A/c XX0199 to Swiggy');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Shopping');
+  expect((await snapshot()).transactions).toHaveLength(2);
+});
+
+test('moves old browser data only on request and drops legacy merchant account defaults', async ({
+  page,
+}) => {
+  const { panel, bank, dialog, capture, click } = await workspace(page, 246);
+  const { user } = await (await page.request.get('/api/v1/auth/status')).json();
+  const key = JSON.stringify([user.id, user.created_at, 'INR']);
+  await page.goto('/');
+  await page.evaluate(
+    ({ key, account }) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('folio-activity', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('inboxes');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('inboxes', 'readwrite');
+          tx.objectStore('inboxes').put(
+            {
+              drafts: [
+                {
+                  id: crypto.randomUUID(),
+                  source: 'text',
+                  date: '2025-01-01',
+                  kind: 'expense',
+                  amount: 5500,
+                  category: 'cat_food',
+                  account: '',
+                  destination: '',
+                  related: '',
+                  mask: '',
+                  note: 'Local cafe',
+                  merchant: 'local cafe',
+                  warning: '',
+                  recurring: false,
+                },
+              ],
+              memory: {
+                accounts: { '0013': account },
+                merchants: { 'expense/swiggy': { category: 'cat_shopping', account } },
+              },
+              learning: true,
+            },
+            key,
+          );
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    { key, account: bank.id },
+  );
+  await page.goto('/transactions');
+  const move = panel.getByRole('button', { name: 'Move to workspace' });
+  await expect(move).toBeVisible();
+  await expect(panel.locator('.smart-open')).toHaveCount(0);
+  await page.route(
+    '**/api/v1/activity/inbox',
+    (route) => route.fulfill({ status: 503, json: {} }),
+    { times: 1 },
+  );
+  await move.click();
+  await expect(panel.getByRole('alert')).toContainText('Could not finish moving');
+  await move.click();
+  await expect(panel).toContainText('Local cafe');
+  await expect(move).toBeHidden();
+  await page.reload();
+  await expect(panel).toContainText('Local cafe');
+  await expect(move).toBeHidden();
+  await capture('Paid ₹100 to Swiggy');
+  await expect(dialog).toContainText('Which account did you pay from?');
+  await click('Everyday');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Shopping');
+  await click('Close dialog');
+  await capture('Paid ₹101 to Swiggy from A/c XX0013');
+  await expect(dialog.locator('.smart-preview')).toContainText('Everyday · Shopping');
 });

@@ -50,6 +50,8 @@ it('preserves legacy financial records, links by session and revokes old session
       '0013_payment_references.sql',
       '0014_account_endings.sql',
       '0015_mobile_otp.sql',
+      '0016_workspace_onboarding.sql',
+      '0017_smart_inbox.sql',
     ]);
     const owner = client(db, `folio_session=${token}.${await sign(token, testSecret)}`);
     expect(await owner.data<AuthStatus>('/auth/status')).toMatchObject({
@@ -87,7 +89,9 @@ it('preserves legacy financial records, links by session and revokes old session
     expect(JSON.stringify(data)).not.toContain('user_id');
     const later = client(db);
     await later.signIn(ownerCredentials);
-    expect((await later.data<AuthStatus>('/auth/status')).user?.id).toBe(1);
+    const returning = (await later.data<AuthStatus>('/auth/status')).user;
+    expect(returning?.id).toBe(1);
+    expect(returning).not.toHaveProperty('onboarding');
     const member = client(db);
     await member.signIn(memberCredentials);
     expect((await member.data<Dataset>('/snapshot')).accounts).toEqual([]);

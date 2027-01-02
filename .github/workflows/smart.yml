@@ -149,7 +149,9 @@ jobs:
             --command 'SELECT account_id,last_four FROM account_endings LIMIT 0'
           node scripts/worker.mjs secret list --config wrangler.smart.toml --format json | node scripts/check-otp.mjs
           node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
-            --command 'SELECT mobile,mobile_verified_at FROM users LIMIT 0'
+            --command 'SELECT mobile,mobile_verified_at,onboarding FROM users LIMIT 0'
+          node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
+            --command 'SELECT i.revision,i.learning,d.position,d.draft,m.match_key,m.target_id FROM activity_inboxes i JOIN activity_drafts d USING(user_id,currency) JOIN activity_matches m USING(user_id,currency) LIMIT 0'
           node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
             --command 'SELECT challenge_id,code_mac,ticket_hash FROM otp_challenges LIMIT 0'
           node scripts/worker.mjs deploy --config wrangler.smart.toml --name folio-finance-smart-api

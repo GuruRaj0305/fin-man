@@ -15,7 +15,7 @@ import {
   LineChart,
   Line,
 } from 'recharts';
-import { formatMoney } from '@folio/shared';
+import { formatMoney, type YearlyReport } from '@folio/shared';
 import type { Overview } from '../lib';
 import { Empty } from './ui';
 import { useCurrency } from '../currency';
@@ -31,12 +31,13 @@ const colors = [
   '#8891ae',
   '#9cb398',
 ];
+const axisTick = { fontSize: 'var(--type-caption)', fill: 'var(--muted)' };
 const tooltipStyle = {
   background: 'var(--card)',
   border: '1px solid var(--line)',
   borderRadius: 10,
   color: 'var(--text)',
-  fontSize: 12,
+  fontSize: 'var(--type-label)',
 };
 const yLabel = (v: number) =>
   Math.abs(v) >= 10000000
@@ -46,13 +47,13 @@ const yLabel = (v: number) =>
       : `${Math.round(v / 100)}`;
 const monthLabel = (v: string) =>
   new Date(`${v}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'short' });
-export function CashFlowChart({ data }: { data: Overview['history'] }) {
+export function CashFlowChart({ data, year }: { data: YearlyReport['history']; year?: string }) {
   const currency = useCurrency();
   return (
     <div
       className="chart"
       role="img"
-      aria-label="Monthly income and expenses for the last twelve months"
+      aria-label={`Monthly income and expenses for ${year ?? 'the last twelve months'}`}
     >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} barGap={4}>
@@ -62,15 +63,15 @@ export function CashFlowChart({ data }: { data: Overview['history'] }) {
             tickFormatter={monthLabel}
             tickLine={false}
             axisLine={false}
-            tick={{ fontSize: 11, fill: 'var(--muted)' }}
+            tick={axisTick}
             dy={7}
           />
           <YAxis
             tickFormatter={yLabel}
             tickLine={false}
             axisLine={false}
-            width={42}
-            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+            width={52}
+            tick={axisTick}
           />
           <Tooltip
             formatter={(v) => formatMoney(Number(v), currency)}
@@ -82,7 +83,7 @@ export function CashFlowChart({ data }: { data: Overview['history'] }) {
             isAnimationActive={false}
             name="Income"
             dataKey="income"
-            fill="#356354"
+            fill="var(--chart-income)"
             radius={[3, 3, 0, 0]}
             maxBarSize={18}
           />
@@ -176,14 +177,14 @@ export function WealthChart({ data }: { data: Overview['history'] }) {
             tickFormatter={monthLabel}
             tickLine={false}
             axisLine={false}
-            tick={{ fontSize: 11, fill: 'var(--muted)' }}
+            tick={axisTick}
           />
           <YAxis
             tickFormatter={yLabel}
-            width={45}
+            width={52}
             tickLine={false}
             axisLine={false}
-            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+            tick={axisTick}
           />
           <Tooltip
             formatter={(v) => formatMoney(Number(v), currency)}
@@ -219,25 +220,25 @@ export function InvestmentChart({
             tickFormatter={(v) => String(v).slice(0, 7)}
             tickLine={false}
             axisLine={false}
-            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+            tick={axisTick}
           />
           <YAxis
-            width={45}
+            width={52}
             tickFormatter={yLabel}
             tickLine={false}
             axisLine={false}
-            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+            tick={axisTick}
           />
           <Tooltip
             formatter={(v) => formatMoney(Number(v), currency)}
             contentStyle={tooltipStyle}
           />
-          <Legend iconType="circle" iconSize={7} wrapperStyle={{ fontSize: 11 }} />
+          <Legend iconType="circle" iconSize={9} wrapperStyle={{ fontSize: 'var(--type-small)' }} />
           <Line
             isAnimationActive={false}
             name="Current value"
             dataKey="value"
-            stroke="#356354"
+            stroke="var(--chart-income)"
             strokeWidth={2.5}
             dot={false}
           />

@@ -9,6 +9,7 @@ import type {
   AccountDetail,
   Page,
   TransactionWithBalances,
+  YearlyReport,
 } from '@folio/shared';
 import { applyMigrations, testDatabase } from './database';
 import { client, memberCredentials, ownerCredentials } from './client';
@@ -85,7 +86,11 @@ it('counts purchases once, nets refunds against spending and moves cash only on 
   expect(result.history.at(-2)?.net_worth).toBe(0);
   expect(result.history.at(-1)).toMatchObject({ net_worth: 73000, expense: 26000, income: 0 });
   expect(result.accounts.find((a) => a.id === bank.id)?.balance).toBe(90000);
-  expect(await user.data('/reports?year=2025')).toMatchObject({ expense: 26000, income: 0 });
+  const report = await user.data<YearlyReport>('/reports?year=2025');
+  expect(report).toMatchObject({ expense: 26000, income: 0 });
+  expect(report.history).toHaveLength(12);
+  expect(report.history[0]).toEqual({ month: '2025-01', income: 0, expense: 26000 });
+  expect(report.history[11]).toEqual({ month: '2025-12', income: 0, expense: 0 });
   const detail = () => user.data<AccountDetail>('/accounts/' + card.id);
   expect(await detail()).toMatchObject({
     account: { card: terms, balance: -17000 },

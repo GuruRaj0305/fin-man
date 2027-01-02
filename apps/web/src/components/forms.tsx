@@ -23,7 +23,6 @@ import {
   type Dataset,
   type Holding,
   type Goal,
-  type Budget,
   type Category,
 } from '@folio/shared';
 import { api, useSave, today } from '../lib';
@@ -42,18 +41,21 @@ function cleanAccount(a: Account) {
   void balance;
   return input;
 }
+export type StarterAccount = 'bank' | 'savings' | 'cash' | 'credit_card';
 export function AccountDialog({
   onClose,
   existing,
   loan = false,
   plan,
   card = false,
+  starter,
 }: {
   onClose: () => void;
   existing?: Account;
   loan?: boolean;
   plan?: { lender: string; name: string };
   card?: boolean;
+  starter?: StarterAccount;
 }) {
   const { data } = useWorkspace();
   const [flexible, setFlexible] = useState(
@@ -65,9 +67,12 @@ export function AccountDialog({
     navigate = useNavigate(),
     destination = useRef<string>(),
     currency = useCurrency(),
-    [type, setType] = useState(existing?.type ?? (loan ? 'loan' : card ? 'credit_card' : 'bank'));
+    [type, setType] = useState(
+      existing?.type ?? starter ?? (loan ? 'loan' : card ? 'credit_card' : 'bank'),
+    );
   return (
     <EntryDialog
+      submit={starter ? (starter === 'credit_card' ? 'Add credit card' : 'Add account') : undefined}
       confirm={
         type === 'credit_card'
           ? 'Add credit card'
@@ -79,7 +84,7 @@ export function AccountDialog({
       }
       steps={
         !existing && [
-          !loan && !card && 'type',
+          !loan && !card && !starter && 'type',
           type === 'loan' && 'borrower',
           'name',
           type === 'cash' && 'cash',
@@ -103,7 +108,13 @@ export function AccountDialog({
                 : 'A new loan'
             : existing
               ? 'Edit account'
-              : 'A new account'
+              : starter === 'savings'
+                ? 'Add a savings account'
+                : starter === 'bank'
+                  ? 'Add a bank account'
+                  : starter === 'cash'
+                    ? 'Add a cash wallet'
+                    : 'A new account'
       }
       onClose={() =>
         destination.current ? navigate(destination.current, { replace: true }) : onClose()
@@ -147,7 +158,8 @@ export function AccountDialog({
           method: existing ? 'PUT' : 'POST',
           body: input,
         })) as Account;
-        if (!existing && !card && saved.card) destination.current = '/cards/' + saved.id;
+        if (!existing && !card && !starter && saved.card)
+          destination.current = '/cards/' + saved.id;
         if (!existing && saved.on_behalf_of) destination.current = '/loans/' + saved.id;
       }}
     >
@@ -190,7 +202,7 @@ export function AccountDialog({
           </Field>
         )}
       </Step>
-      {!loan && !card && !existing?.card && (
+      {!loan && !card && !starter && !existing?.card && (
         <PickStep
           id="type"
           label="Account type"
@@ -209,6 +221,14 @@ export function AccountDialog({
       )}
       {type === 'cash' && (
         <CashTracking flexible={flexible} setFlexible={setFlexible} existing={existing} />
+      )}
+      {starter && type !== 'credit_card' && !(type === 'cash' && flexible) && (
+        <Step id="balance" auto>
+          <p className="hint">
+            Enter the balance you’re starting with. Record new activity from here so you don’t count
+            it twice.
+          </p>
+        </Step>
       )}
       {type === 'credit_card' ? (
         <>
@@ -854,58 +874,8 @@ export function GoalDialog({
     </EntryDialog>
   );
 }
-export function BudgetDialog({
-  data,
-  month,
-  existing,
-  onClose,
-}: {
-  data: Dataset;
-  month: string;
-  existing?: Budget;
-  onClose: () => void;
-}) {
-  const save = useSave();
-  const categories = data.categories.filter((c) => c.type === 'expense' && !c.archived);
-  const [category, setCategory] = useState(existing?.category_id ?? categories[0]?.id ?? '');
-  return (
-    <EntryDialog
-      confirm="Add budget"
-      steps={!existing && ['category', 'amount', 'timeline']}
-      title={existing ? 'Adjust your budget' : 'Make room for what matters'}
-      onClose={onClose}
-      onSubmit={async (f) => {
-        await save.mutateAsync({
-          path: existing ? `/budgets/${existing.id}` : '/budgets',
-          method: existing ? 'PUT' : 'POST',
-          body: { category_id: str(f, 'category_id'), month: str(f, 'month'), amount: amount(f) },
-        });
-      }}
-    >
-      <PickStep
-        id="category"
-        name="category_id"
-        label="Expense category"
-        grid
-        required
-        initial={existing?.category_id}
-        options={categories.map((c) => ({ value: c.id, label: c.name }))}
-        onValue={setCategory}
-        error={!categories.length ? 'Add an expense category first.' : undefined}
-      />
-      <TimelineStep month={existing?.month ?? month} />
-      <MoneyStep
-        label="Monthly limit"
-        value={existing?.amount}
-        suggestions={[50000, 100000, 200000, 500000]}
-        recent={data.budgets
-          .filter((b) => b.category_id === category)
-          .sort((a, b) => b.month.localeCompare(a.month))
-          .map((b) => b.amount)}
-      />
-    </EntryDialog>
-  );
-}
+export { BudgetDialog } from './BudgetDialog';
+
 export function CategoryDialog({
   existing,
   defaultType = 'expense',

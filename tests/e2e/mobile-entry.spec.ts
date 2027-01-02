@@ -80,7 +80,10 @@ test('budget, goal, and contribution shortcuts preserve custom values and notes'
   await start('/budgets', 'Add budget');
   await tap('Food');
   await tap('₹500');
-  await dialog.getByLabel('Month', { exact: true }).fill('2027-07');
+  await dialog.getByRole('button', { name: /^Selected month/ }).tap();
+  await dialog.getByLabel('Calendar year').fill('2027');
+  await page.screenshot({ path: '.local/qa/entry-budget-month.png' });
+  await tap('July 2027');
   await tap('Continue');
   await tap('Edit Monthly limit');
   await tap('₹1000');

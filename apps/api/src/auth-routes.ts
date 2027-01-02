@@ -2,10 +2,13 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import {
   registrationInput,
+  profileInput,
+  onboardingInput,
   otpRequestInput,
   otpVerifyInput,
   listQuery,
   type AuthStatus,
+  type SessionSummary,
 } from '@folio/shared';
 import type { Env } from './types';
 import { sign, createSession, readSession, clearSession } from './auth';
@@ -36,10 +39,18 @@ export function createAuthRoutes(env: Env) {
   ];
   routes.get('/auth/status', async (req, res) => {
     const session = await readSession(req, res, env);
+    const preferences = session?.user.mobile
+      ? await env.DB.prepare('SELECT onboarding FROM users WHERE id=?')
+          .bind(session.user.id)
+          .first<string>('onboarding')
+      : null;
     return res.json({
       needs_setup: !session && !(await env.DB.prepare('SELECT id FROM users WHERE id=1').first()),
       authenticated: !!session,
-      user: session?.user ?? null,
+      user:
+        session && preferences
+          ? { ...session.user, onboarding: onboardingInput.parse(JSON.parse(preferences)) }
+          : (session?.user ?? null),
     } satisfies AuthStatus);
   });
 
@@ -143,8 +154,8 @@ export function createAuthRoutes(env: Env) {
     // The old NOT NULL/CHECK constraints are still used by the other Worker.
     // An opaque non-address and empty hash cannot authenticate on that version.
     const create = env.DB.prepare(
-      `INSERT INTO users(id,name,mobile,mobile_verified_at,email,role,password_hash,created_at,last_login_at)
-       VALUES(?,?,?,?,?,?,'',?,?) RETURNING id`,
+      `INSERT INTO users(id,name,mobile,mobile_verified_at,email,role,password_hash,created_at,last_login_at,onboarding)
+       VALUES(?,?,?,?,?,?,'',?,?,?) RETURNING id`,
     ).bind(
       first ? 1 : null,
       name,
@@ -154,6 +165,7 @@ export function createAuthRoutes(env: Env) {
       first ? 'admin' : 'user',
       stamp,
       stamp,
+      JSON.stringify({ stage: 'interests', interests: [] }),
     );
     const statements = [create];
     // Initial migrations already seed the owner's categories.
@@ -171,6 +183,38 @@ export function createAuthRoutes(env: Env) {
     return res.status(201).json({ ok: true });
   });
 
+  routes.put('/profile', async (req, res) => {
+    const { name } = profileInput.parse(req.body);
+    await env.DB.prepare('UPDATE users SET name=? WHERE id=?').bind(name, res.locals.user.id).run();
+    return res.json({ name });
+  });
+  routes.put('/profile/onboarding', async (req, res) => {
+    const preferences = onboardingInput.parse(req.body);
+    await env.DB.prepare('UPDATE users SET onboarding=? WHERE id=?')
+      .bind(JSON.stringify(preferences), res.locals.user.id)
+      .run();
+    return res.json(preferences);
+  });
+  routes.get('/profile/sessions', async (_req, res) => {
+    const t = Math.floor(Date.now() / 1000);
+    const other = await env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM sessions WHERE user_id=? AND token_hash<>?
+       AND expires_at>? AND absolute_expires_at>?`,
+    )
+      .bind(res.locals.user.id, res.locals.session, t, t)
+      .first<number>('total');
+    return res.json({
+      other_sessions: other ?? 0,
+      last_login_at: res.locals.user.last_login_at,
+    } satisfies SessionSummary);
+  });
+  routes.post('/auth/logout-others', async (req, res) => {
+    empty.parse(req.body);
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?')
+      .bind(res.locals.user.id, res.locals.session)
+      .run();
+    return res.json({ ok: true });
+  });
   routes.post('/auth/logout', async (req, res) => {
     empty.parse(req.body);
     await env.DB.prepare('DELETE FROM sessions WHERE token_hash=? AND user_id=?')

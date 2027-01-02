@@ -45,12 +45,14 @@ import {
   type Dataset,
   type Account,
   type AccountDetail,
+  type YearlyReport,
   type Transaction,
   type Payment,
 } from '@folio/shared';
 import type { Env } from './types';
 import { readSession } from './auth';
 import { createAuthRoutes } from './auth-routes';
+import { approvalWrites, createInboxRoutes } from './inbox';
 import { createConnectionRoutes } from './connections';
 import { createPrivateLoanRoutes, privateTables } from './private-loans';
 import { canonicalizeTags, searchTags } from './tags';
@@ -148,6 +150,7 @@ export function createApp(env: Env) {
   });
   app.use(express.json({ limit: 20 * 1024 * 1024, strict: false }));
   app.use(prefix, createAuthRoutes(env));
+  app.use(prefix, createInboxRoutes(env.DB));
   app.use(prefix, createConnectionRoutes(env));
   app.use(prefix, createPrivateLoanRoutes(env));
 
@@ -249,7 +252,7 @@ export function createApp(env: Env) {
         (t.type === 'income' || t.type === 'expense' || t.type === 'refund') &&
         (q.month ? t.date.startsWith(q.month) : t.date.startsWith(String(q.year))),
     );
-    return res.json({
+    const report = {
       currency: data.currency,
       income: tx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
       expense: tx.reduce((s, t) => s + netExpense(t), 0),
@@ -259,7 +262,20 @@ export function createApp(env: Env) {
           .filter((t) => t.category_id === c.id)
           .reduce((s, t) => s + (c.type === 'income' ? t.amount : netExpense(t)), 0),
       })),
-    });
+    };
+    if (q.month) return res.json(report);
+
+    const history = Array.from({ length: 12 }, (_, index) => ({
+      month: `${q.year}-${String(index + 1).padStart(2, '0')}`,
+      income: 0,
+      expense: 0,
+    }));
+    for (const entry of tx) {
+      const bucket = history[Number(entry.date.slice(5, 7)) - 1];
+      if (entry.type === 'income') bucket.income += entry.amount;
+      else bucket.expense += netExpense(entry);
+    }
+    return res.json({ ...report, history } satisfies YearlyReport);
   });
 
   // Link several existing cards in one transaction. Their individual limits
@@ -653,6 +669,9 @@ export function createApp(env: Env) {
     const [result] = await env.DB.batch([
       statement,
       ...referenceWrites(env.DB, userId, 'loan_collections', [collection]),
+      ...(await approvalWrites(env.DB, userId, data.currency, capture.inboxRevision, [
+        { id: capture.draftId ?? '', kind: 'collection', account: b.account_id },
+      ])),
     ]);
     assert(result.meta.changes, 'Refresh the loan and check the latest payments');
     return res.status(201).json(collection);
@@ -751,6 +770,9 @@ export function createApp(env: Env) {
     await env.DB.batch([
       ...writeRows(env.DB, res.locals.user.id, 'transactions', [tx]),
       insert(env.DB, res.locals.user.id, 'loan_payments', payment),
+      ...(await approvalWrites(env.DB, res.locals.user.id, data.currency, capture.inboxRevision, [
+        { id: capture.draftId ?? '', kind: 'emi', account: b.account_id },
+      ])),
     ]);
     return res.status(201).json(payment);
   });
@@ -822,7 +844,12 @@ export function createApp(env: Env) {
         if (capture.reference) row.payment_reference = capture.reference;
       }
       validateDataset({ ...data, [table]: [...data[table], row] } as Dataset);
-      await env.DB.batch(writeRows(env.DB, res.locals.user.id, table, [row]));
+      await env.DB.batch([
+        ...writeRows(env.DB, res.locals.user.id, table, [row]),
+        ...(await approvalWrites(env.DB, res.locals.user.id, data.currency, capture.inboxRevision, [
+          { id: capture.draftId ?? '', kind: 'buy', account: '' },
+        ])),
+      ]);
       return res.status(201).json(row);
     });
     app.delete(`${prefix}/${path}/:id/${suffix}/:childId`, async (req, res) => {
@@ -1168,7 +1195,22 @@ export function createApp(env: Env) {
     );
     validateDataset({ ...data, transactions: [...data.transactions, ...rows] });
     validateCardDates(data.accounts, rows, res.locals.today);
-    await env.DB.batch([...setup, ...writeRows(env.DB, userId, 'transactions', rows)]);
+    await env.DB.batch([
+      ...setup,
+      ...writeRows(env.DB, userId, 'transactions', rows),
+      ...(await approvalWrites(
+        env.DB,
+        userId,
+        data.currency,
+        approval.inboxRevision,
+        approval.items.map(({ id, transaction: t }) => ({
+          id,
+          kind: t.type,
+          account: t.account_id,
+          category: t.category_id,
+        })),
+      )),
+    ]);
     return res.status(201).json({ records: rows.length });
   });
   app.post(`${prefix}/import/csv`, async (req, res) => {
@@ -1203,6 +1245,13 @@ export function createApp(env: Env) {
       return fail(res, err.status === 404 ? 'NOT_FOUND' : 'VALIDATION', err.message, err.status);
     // Never echo DB errors, request bodies, secrets, or financial records.
     const message = err instanceof Error ? err.message : '';
+    if (/activity inbox changed/i.test(message))
+      return fail(
+        res,
+        'CONFLICT',
+        'Smart Activity changed. Refresh and review the latest payments.',
+        409,
+      );
     if (/UNIQUE constraint failed: payment_references\./i.test(message))
       return fail(
         res,

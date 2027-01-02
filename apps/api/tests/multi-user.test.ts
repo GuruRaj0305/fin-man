@@ -31,6 +31,37 @@ async function accounts() {
 const bankInput = { name: 'Private checking', type: 'bank', opening_balance: 100000 };
 
 describe('multi-user accounts and administration', () => {
+  it('saves onboarding only for its owner across sessions and completes setup on account creation', async () => {
+    const { owner, member } = await accounts();
+    const second = client(db);
+    await second.signIn(memberCredentials);
+    const read = async (actor: ReturnType<typeof client>) =>
+      (await actor.data<AuthStatus>('/auth/status')).user?.onboarding;
+    const path = '/profile/onboarding';
+    const selection = { stage: 'account', interests: ['transactions', 'planning'] };
+    const initial = { stage: 'interests', interests: [] };
+    expect(await read(member)).toEqual(initial);
+    expect((await client(db).request(path, 'PUT', selection)).status).toBe(401);
+    for (const invalid of [
+      { ...selection, user_id: 1 },
+      { ...selection, stage: 'unknown' },
+      { ...selection, interests: ['unknown'] },
+      { ...selection, interests: ['cards', 'cards'] },
+    ])
+      expect((await member.request(path, 'PUT', invalid)).status).toBe(400);
+    expect(await member.data(path, 'PUT', selection)).toEqual(selection);
+    expect(await read(second)).toEqual(selection);
+    expect(await read(owner)).toEqual(initial);
+    expect(JSON.stringify(await owner.data('/admin/users'))).not.toContain('onboarding');
+    expect(JSON.stringify(await member.data('/export'))).not.toContain('onboarding');
+    await second.data('/accounts', 'POST', bankInput);
+    expect(await read(member)).toEqual({ ...selection, stage: 'guide' });
+    const dismissed = { ...selection, stage: 'dismissed' };
+    await member.data(path, 'PUT', dismissed);
+    await member.data('/accounts', 'POST', { ...bankInput, name: 'Another account' });
+    expect(await read(second)).toEqual(dismissed);
+    expect(await read(owner)).toEqual(initial);
+  });
   it('lets users create and delete their own unused categories, including defaults', async () => {
     const { owner, member } = await accounts();
     const input = { name: 'My custom category', type: 'expense' };
@@ -308,6 +339,53 @@ describe('multi-user accounts and administration', () => {
     });
     expect((await member.data<Dataset>('/snapshot')).accounts).toHaveLength(0);
     expect((await owner.data<Dataset>('/snapshot')).accounts).toHaveLength(2);
+  });
+
+  it('only lets a signed-in user change their own display name', async () => {
+    const { owner, member } = await accounts();
+    expect((await client(db).request('/profile', 'PUT', { name: 'Guest' })).status).toBe(401);
+    for (const input of [
+      { name: '   ' },
+      { name: 'x'.repeat(121) },
+      { name: 'New name', id: 1 },
+      { name: 'New name', role: 'admin' },
+      { name: 'New name', mobile: ownerCredentials.mobile },
+      { name: 'New name', password: 'invalid' },
+    ]) {
+      expect((await member.request('/profile', 'PUT', input)).status).toBe(400);
+    }
+    expect(await member.data('/profile', 'PUT', { name: '  Updated member  ' })).toEqual({
+      name: 'Updated member',
+    });
+    expect((await member.data<AuthStatus>('/auth/status')).user).toMatchObject({
+      name: 'Updated member',
+      mobile: memberCredentials.mobile,
+      role: 'user',
+    });
+    expect((await owner.data<AuthStatus>('/auth/status')).user).toMatchObject(ownerCredentials);
+  });
+
+  it('counts unexpired sessions and can end only the other sessions of the signed-in user', async () => {
+    const { owner, member } = await accounts();
+    const second = client(db);
+    await second.signIn(memberCredentials);
+    const user = (await member.data<AuthStatus>('/auth/status')).user!;
+    await db
+      .prepare(
+        "INSERT INTO sessions(token_hash,user_id,expires_at,absolute_expires_at) VALUES('expired',?,0,0)",
+      )
+      .bind(user.id)
+      .run();
+    expect((await client(db).request('/profile/sessions')).status).toBe(401);
+    expect(await member.data('/profile/sessions')).toEqual({
+      other_sessions: 1,
+      last_login_at: user.last_login_at,
+    });
+    expect((await member.request('/auth/logout-others', 'POST', { user_id: 1 })).status).toBe(400);
+    await member.data('/auth/logout-others', 'POST');
+    expect(await member.data('/profile/sessions')).toMatchObject({ other_sessions: 0 });
+    expect((await second.request('/snapshot')).status).toBe(401);
+    expect((await owner.request('/snapshot')).status).toBe(200);
   });
 
   it('scopes logout everywhere to the current user', async () => {

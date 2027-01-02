@@ -1,0 +1,589 @@
+.first-steps .setup-header {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.first-header-actions,
+.first-actions,
+.first-privacy,
+.guide-meta,
+.guide-actions,
+.guide-tools,
+.guide-tour,
+.guide-settings h2,
+.start-entry,
+.tour-header,
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.first-header-actions {
+  gap: clamp(12px, 3vw, 40px);
+}
+.first-steps .setup-header li:first-child::before {
+  content: none;
+}
+.first-steps .setup-header li + li::before {
+  content: '';
+  width: clamp(12px, 3vw, 40px);
+  height: 1px;
+  margin: 0 6px 0 14px;
+  background: var(--control-border);
+}
+.first-steps .setup-header [aria-current] + li > span {
+  background: transparent;
+  border: 1px solid var(--control-border);
+  color: var(--muted);
+}
+.first-steps main {
+  width: min(100% - 40px, 49rem);
+  padding-block: clamp(24px, 5vh, 64px);
+}
+.first-greeting {
+  color: var(--green);
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  margin-bottom: 9px;
+}
+.first-steps h1 {
+  font-size: clamp(2rem, 4vw, 2.7rem);
+  text-wrap: balance;
+}
+.first-steps main > p {
+  max-width: 35rem;
+  margin-inline: auto;
+}
+.first-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.first-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+  min-height: 92px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  background: var(--card);
+  cursor: pointer;
+}
+.first-choice:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+.first-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.first-choice:hover {
+  border-color: var(--green);
+}
+.first-choice:has(:focus-visible) {
+  outline: 3px solid #8caf7b;
+  outline-offset: 3px;
+}
+.first-choice:has(:checked) {
+  background: color-mix(in srgb, var(--lime) 30%, var(--card));
+  border-color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.first-check,
+.first-icon,
+.task-circle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.first-check {
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+.first-icon {
+  background: var(--hover);
+  color: var(--green);
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+}
+.first-choice:has(:checked) .first-check {
+  background: var(--green);
+  color: var(--card);
+  border-color: var(--green);
+}
+.first-choice:has(:checked) .first-icon {
+  background: var(--lime);
+}
+.first-choice strong {
+  font-weight: 600;
+  font-size: var(--type-lead);
+  letter-spacing: -0.02em;
+}
+.first-choice small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font-size: var(--type-small);
+}
+.first-actions {
+  justify-content: space-between;
+  margin-top: 24px;
+  flex-wrap: wrap;
+}
+.first-actions .btn {
+  min-height: 48px;
+  padding-inline: 24px;
+}
+.first-actions .text-btn,
+.guide-tools .text-btn,
+.tour-header .text-btn {
+  color: var(--muted);
+  min-height: 44px;
+}
+.first-privacy {
+  justify-content: center;
+  margin: 22px 0;
+  color: var(--muted);
+  font-size: var(--type-label);
+}
+.first-privacy svg {
+  flex-shrink: 0;
+}
+.account-choices .first-choice {
+  min-height: 110px;
+}
+.first-steps main > .form-error {
+  color: var(--red);
+  margin: 14px 0 0;
+}
+.first-steps main > .first-defer {
+  margin: 12px auto;
+}
+.guide-invite {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-bottom: 24px;
+}
+.guide-invite > div {
+  flex: 1 1 20rem;
+}
+.guide-invite > div p {
+  color: var(--muted);
+  margin-top: 5px;
+}
+.guide-invite .text-btn {
+  min-height: 44px;
+  color: var(--muted);
+}
+.getting-started {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.guide-intro {
+  position: relative;
+  isolation: isolate;
+  background: #204c3d;
+  color: white;
+  padding: clamp(22px, 2.2vw, 36px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.guide-intro .profile-lines {
+  stroke: #dce8c714;
+}
+.guide-meta {
+  justify-content: space-between;
+  font-size: var(--type-small);
+  color: #e1efd2;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.guide-meta span:first-child {
+  text-transform: uppercase;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: 1.5px;
+}
+.guide-intro .progress {
+  margin: 11px 0 23px;
+  background: #ffffff2e;
+}
+.guide-intro .progress > span {
+  background: #c9e5a9;
+}
+.guide-intro h2 {
+  font:
+    400 clamp(1.6rem, 2.1vw, 2rem) / 1.16 Georgia,
+    serif;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.guide-intro p {
+  max-width: 30rem;
+  color: #dbe8df;
+  line-height: 1.6;
+  margin-top: 10px;
+}
+.guide-actions {
+  margin-top: 22px;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+.guide-actions .btn {
+  background: #e3efcf;
+  color: #1d4134;
+  white-space: normal;
+}
+.guide-actions .btn:hover {
+  background: white;
+}
+.guide-tour {
+  min-height: 44px;
+  gap: 7px;
+  font-size: var(--type-label);
+  font-weight: 500;
+}
+.guide-tour:hover,
+.start-entry:hover {
+  text-decoration: underline;
+}
+.guide-list {
+  align-self: center;
+  padding: 14px clamp(18px, 2vw, 32px) 20px;
+}
+.guide-tools {
+  gap: 2px 18px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.guide-tools h3 {
+  margin-right: auto;
+}
+.guide-list li + li {
+  margin-top: 3px;
+}
+.guide-list li > :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  min-height: 46px;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font-weight: 500;
+}
+.guide-list .next > :is(button, a),
+.guide-list li > :is(button, a):hover {
+  background: var(--hover);
+  color: var(--green);
+}
+.guide-list .next > :is(button, a) {
+  font-weight: 600;
+}
+.guide-list .complete,
+.guide-list li > * > svg {
+  color: var(--muted);
+}
+.guide-list li > * > svg {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.task-circle {
+  height: 21px;
+  width: 21px;
+  border-radius: 100%;
+  border: 1.5px solid var(--control-border);
+}
+.next .task-circle {
+  border-color: var(--green);
+}
+.complete .task-circle {
+  background: var(--lime);
+  color: var(--green);
+  border-color: transparent;
+}
+.guide-settings > p {
+  color: var(--muted);
+  margin-block: 8px 14px;
+}
+.guide-settings > .form-error {
+  color: var(--red);
+}
+.worth-start {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(18px, 2vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--green);
+}
+.worth-start h2 {
+  margin: 14px 0 6px;
+}
+.worth-start p {
+  line-height: 1.6;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+.start-entry {
+  min-height: 44px;
+  gap: 6px;
+  color: var(--green);
+  text-align: left;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.start-entry svg {
+  flex-shrink: 0;
+}
+html:has(.welcome-tour[open]) {
+  overflow: hidden;
+}
+dialog.welcome-tour {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.welcome-tour::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.tour-highlight {
+  position: absolute;
+  border: 3px solid #dcf3bc;
+  border-radius: 14px;
+  box-shadow: 0 0 0 100vmax #0b211bb8;
+}
+.tour-highlight[hidden] + .tour-card {
+  box-shadow: 0 0 0 100vmax #0b211bb8;
+}
+.tour-card {
+  position: absolute;
+  width: min(362px, 100% - 28px);
+  padding: 12px 22px 22px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px #0b211b38;
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+}
+.tour-header,
+.tour-actions {
+  justify-content: space-between;
+}
+.tour-header .eyebrow {
+  margin: 0;
+}
+.tour-card h2 {
+  font-size: 1.28rem;
+  outline: none;
+  margin-top: 4px;
+}
+.tour-card p {
+  color: var(--muted);
+  margin: 8px 0 22px;
+  line-height: 1.6;
+}
+.tour-actions .primary {
+  margin-left: auto;
+}
+@media (max-width: 1000px) {
+  .getting-started {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .first-steps .setup-header {
+    padding-block: 10px;
+  }
+  .first-steps main {
+    width: min(100% - 32px, 32rem);
+    padding-block: 16px 0;
+  }
+  .first-steps h1 {
+    font-size: 1.85rem;
+  }
+  .first-steps main > p {
+    margin-block: 8px 16px;
+    font-size: var(--type-body);
+  }
+  .first-steps .smart-site-notice {
+    margin-bottom: 12px;
+  }
+  .first-choices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .first-choice {
+    min-height: 54px;
+    padding: 8px 14px;
+    scroll-margin-bottom: 90px;
+    gap: 12px;
+  }
+  .first-choice strong {
+    font-size: var(--type-body);
+  }
+  .first-icon {
+    width: 37px;
+    height: 37px;
+    border-radius: 10px;
+  }
+  .first-choice:has(input) small {
+    display: none;
+  }
+  .account-choices .first-choice {
+    min-height: 84px;
+  }
+  .first-steps .first-actions {
+    margin: 5px -16px 0;
+    padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+  }
+  .first-privacy {
+    margin-block: 12px;
+  }
+  .first-steps .setup-header li + li::before {
+    margin-inline: 3px;
+  }
+  .first-steps .account-trigger {
+    min-height: 44px;
+    padding-inline: 4px;
+  }
+  .first-steps .account-trigger svg {
+    display: none;
+  }
+  .first-header-actions {
+    gap: 8px;
+  }
+  .guide-list {
+    padding: 10px 14px 14px;
+  }
+  .guide-tools {
+    gap: 8px;
+    padding-inline: 4px;
+  }
+  .guide-tools .text-btn {
+    font-size: var(--type-small);
+  }
+  .guide-list li > :is(button, a) {
+    padding-inline: 8px;
+  }
+  .guide-intro {
+    padding: 20px;
+  }
+  .guide-meta {
+    gap: 6px;
+  }
+  .guide-intro .progress {
+    margin: 10px 0 17px;
+  }
+  .guide-actions {
+    margin-top: 16px;
+    gap: 2px 14px;
+  }
+  .guide-actions .btn {
+    padding-inline: 12px;
+  }
+  .stat-card .start-entry {
+    font-size: var(--type-label);
+  }
+  .stat-card .start-entry svg {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .first-steps .setup-header .brand > span + span {
+    display: none;
+  }
+  .guide-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .guide-tour {
+    justify-content: center;
+  }
+  .guide-tools {
+    column-gap: 12px;
+  }
+  .guide-tools h3 {
+    width: 100%;
+  }
+  .guide-meta span:first-child {
+    letter-spacing: 0.8px;
+  }
+}
+@media (max-height: 820px) and (min-width: 761px) {
+  .first-steps .setup-header {
+    padding-block: 12px;
+  }
+  .first-steps main {
+    padding-block: 16px 24px;
+  }
+  .first-steps main > p {
+    margin-block: 6px 16px;
+  }
+  .first-steps h1 {
+    font-size: 2.2rem;
+  }
+  .first-choice {
+    min-height: 78px;
+    padding-block: 10px;
+  }
+  .first-actions {
+    margin-top: 16px;
+  }
+}
+@media (max-height: 600px) {
+  .tour-card {
+    padding: 4px 16px 14px;
+  }
+  .tour-card h2 {
+    margin-top: 0;
+  }
+  .tour-card p {
+    font-size: var(--type-small);
+    line-height: 1.45;
+    margin: 6px 0 12px;
+  }
+}

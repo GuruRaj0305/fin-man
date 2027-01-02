@@ -320,6 +320,31 @@ export const registrationInput = otpRequestInput.extend({
   name: text,
   ticket: z.string().uuid(),
 });
+export const profileInput = registrationInput.pick({ name: true });
+export const interests = [
+  'transactions',
+  'accounts',
+  'cards',
+  'loans',
+  'personal',
+  'investments',
+  'planning',
+] as const;
+export type Interest = (typeof interests)[number];
+export const onboardingInput = z
+  .object({
+    stage: z.enum(['interests', 'account', 'guide', 'dismissed']),
+    interests: z
+      .array(z.enum(interests))
+      .max(interests.length)
+      .refine((values) => new Set(values).size === values.length, 'Choose each interest once.'),
+  })
+  .strict();
+export type Onboarding = z.infer<typeof onboardingInput>;
+export type SessionSummary = {
+  other_sessions: number;
+  last_login_at: string | null;
+};
 export type OtpChallenge = {
   challenge_id: string;
   resend_after: number;
@@ -338,7 +363,7 @@ export type User = {
 export type AuthStatus = {
   needs_setup: boolean;
   authenticated: boolean;
-  user: User | null;
+  user: (User & { onboarding?: Onboarding }) | null;
 };
 export type UserMonitor = {
   data: (User & { active_sessions: number })[];
@@ -429,6 +454,13 @@ export const importSchema = z
   .refine((v) => v.confirmation === v.mode.toUpperCase(), 'Confirmation must match import mode');
 export type Account = z.infer<typeof accountSchema> & { balance?: number | null };
 export type Category = z.infer<typeof categorySchema>;
+export type YearlyReport = {
+  currency: string;
+  income: number;
+  expense: number;
+  categories: (Category & { amount: number })[];
+  history: { month: string; income: number; expense: number }[];
+};
 export type Transaction = z.infer<typeof transactionSchema>;
 export type TransactionWithBalances = Transaction & {
   balance_before: number | null;

@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 let sequence = 0;
-export async function newWorkspace(page: Page, name: string) {
+export async function newWorkspace(page: Page, name: string, startSetup = false) {
   const serial = ++sequence;
   const mobile = '8' + String(Date.now() + serial).slice(-9);
   const post = async (path: string, data: unknown) => {
@@ -16,6 +16,13 @@ export async function newWorkspace(page: Page, name: string) {
   expect(test_code).toMatch(/^\d{6}$/);
   const { ticket } = await post('otp/verify', { mobile, challenge_id, code: test_code });
   await post('register', { name, mobile, ticket });
+  if (!startSetup) {
+    const skip = await page.request.put('/api/v1/profile/onboarding', {
+      headers: { 'X-Finance-Client': 'web' },
+      data: { stage: 'dismissed', interests: [] },
+    });
+    expect(skip.ok(), await skip.text()).toBe(true);
+  }
   return mobile;
 }
 

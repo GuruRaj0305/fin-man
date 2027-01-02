@@ -232,3 +232,138 @@ it('stores only four bank digits per user, keeps leading zeroes and supports edi
   expect((await edit(undefined, 'cash')).status).toBe(200);
   expect((await saved())?.account_last_four).toBeUndefined();
 });
+
+const inboxPath = '/activity/inbox';
+const pending = (account: string) => ({
+  id: crypto.randomUUID(),
+  source: 'screenshot',
+  kind: 'expense',
+  date: '2025-12-01',
+  amount: 15000,
+  account,
+  category: 'cat_food',
+  destination: '',
+  related: '',
+  note: 'Corner Cafe',
+  merchant: 'corner cafe',
+  mask: '0012',
+  warning: '',
+  recurring: false,
+});
+
+it('keeps the Smart inbox private across workspaces and currencies and rejects stale or raw data', async () => {
+  const { user, identity, bank, snapshot } = await workspace();
+  const other = client(db);
+  await other.signIn(memberCredentials);
+  const second = client(db);
+  await second.signIn(ownerCredentials);
+  const path = inboxPath + '?userId=' + identity.userId + '&currency=INR';
+  const draft = pending(bank.id);
+  const save = (revision: number, change: unknown) =>
+    user.request(inboxPath, 'PUT', { ...identity, revision, change });
+  const add = { action: 'add', drafts: [draft] };
+  expect((await client(db).request(path)).status).toBe(401);
+  expect(
+    (await save(0, { action: 'add', drafts: [{ ...draft, rawText: 'original' }] })).status,
+  ).toBe(400);
+  expect((await save(0, { action: 'add', drafts: [{ ...draft, mask: '123456' }] })).status).toBe(
+    400,
+  );
+  expect((await save(0, add)).status).toBe(200);
+  expect(await second.data(path)).toMatchObject({ revision: 1, drafts: [draft] });
+  expect((await other.request(path)).status).toBe(400);
+  expect(
+    (await other.request(inboxPath, 'PUT', { ...identity, revision: 1, change: add })).status,
+  ).toBe(400);
+  expect((await save(1, { action: 'edit', draft: { ...draft, note: 'Updated' } })).status).toBe(
+    200,
+  );
+  expect(
+    (
+      await second.request(inboxPath, 'PUT', {
+        ...identity,
+        revision: 1,
+        change: { action: 'remove', ids: [draft.id] },
+      })
+    ).status,
+  ).toBe(409);
+  expect((await snapshot()).transactions).toEqual([]);
+  expect(JSON.stringify(await user.data('/export'))).not.toContain(draft.id);
+  await user.data('/settings/currency', 'PUT', { currency: 'USD' });
+  expect((await user.request(path)).status).toBe(409);
+  expect(await user.data(path.replace('INR', 'USD'))).toMatchObject({ revision: 0, drafts: [] });
+  await user.data('/settings/currency', 'PUT', { currency: 'INR' });
+  expect(await second.data(path)).toMatchObject({ revision: 2, drafts: [{ note: 'Updated' }] });
+});
+
+it('learns from approvals even when an older workspace had learning turned off', async () => {
+  const { user, identity, bank, row, snapshot } = await workspace();
+  const path = inboxPath + '?userId=' + identity.userId + '&currency=INR';
+  const save = (revision: number, change: unknown) =>
+    user.data(inboxPath, 'PUT', { ...identity, revision, change });
+  const a = pending(bank.id),
+    b = { ...pending(bank.id), amount: 1000 };
+  await save(0, { action: 'add', drafts: [a, b] });
+  // Simulate an older workspace that had switched learning off.
+  await db
+    .prepare('UPDATE activity_inboxes SET learning=0 WHERE user_id=? AND currency=?')
+    .bind(identity.userId, identity.currency)
+    .run();
+  expect(
+    (
+      await user.request(inboxPath, 'PUT', {
+        ...identity,
+        revision: 1,
+        change: { action: 'settings', learning: false, forget: true },
+      })
+    ).status,
+  ).toBe(400);
+  const post = (inboxRevision: number, items: unknown[]) =>
+    user.request('/activity/approve', 'POST', { ...identity, inboxRevision, items });
+  const approved = { ...row({ category_id: 'cat_shopping' }), id: a.id };
+  expect((await post(0, [approved])).status).toBe(409);
+  expect((await post(1, [approved, row({ amount: 300, account_id: 'missing' })])).status).toBe(400);
+  expect(await user.data(path)).toMatchObject({
+    revision: 1,
+    drafts: [a, b],
+    memory: { accounts: {}, merchants: {} },
+  });
+  expect((await snapshot()).transactions).toHaveLength(0);
+  expect((await post(1, [approved])).status).toBe(201);
+  const second = client(db);
+  await second.signIn(ownerCredentials);
+  expect(await second.data(path)).toEqual({
+    revision: 2,
+    drafts: [b],
+    memory: {
+      accounts: { '0012': bank.id },
+      merchants: { 'expense/corner cafe': { category: 'cat_shopping' } },
+    },
+  });
+  expect((await post(2, [{ ...row({ amount: 1000 }), id: b.id }])).status).toBe(201);
+  expect(await second.data(path)).toEqual({
+    revision: 3,
+    drafts: [],
+    memory: {
+      accounts: { '0012': bank.id },
+      merchants: { 'expense/corner cafe': { category: 'cat_food' } },
+    },
+  });
+  expect((await snapshot()).transactions).toHaveLength(2);
+});
+
+it('allows only one device to change the same inbox revision concurrently', async () => {
+  const { user, identity, bank } = await workspace();
+  const write = () =>
+    user.request(inboxPath, 'PUT', {
+      ...identity,
+      revision: 0,
+      change: { action: 'add', drafts: [pending(bank.id)] },
+    });
+  const responses = await Promise.all([write(), write()]);
+  expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+  const result = await user.data<{ drafts: unknown[] }>(
+    inboxPath + '?userId=' + identity.userId + '&currency=INR',
+  );
+  expect(result.drafts).toHaveLength(1);
+});

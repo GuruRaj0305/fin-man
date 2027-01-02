@@ -224,7 +224,7 @@ export function Capture({
               data,
               current.loans,
               memory,
-              account,
+              csv ? account : undefined,
             ),
           );
         } catch (error) {
@@ -327,8 +327,9 @@ export function Capture({
       )}
       {!processing && (
         <p className="smart-privacy">
-          <ShieldCheck size={17} /> Files and messages are read on this device. Only approved
-          entries are sent to Folio. Never paste a PIN or OTP.
+          <ShieldCheck size={17} /> Files and messages are read on this device. Your workspace saves
+          drafts and learns merchant categories and account endings from payments you approve. Never
+          paste a PIN or OTP.
         </p>
       )}
     </Dialog>

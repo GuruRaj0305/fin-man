@@ -36,14 +36,106 @@ test('first run verifies by OTP, signs out, and logs in', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Set up Folio' })).toBeVisible();
   await expect(page.locator('input[type=password], input[type=email]')).toHaveCount(0);
   await verifyNumber(page, '+91 ' + ownerMobile);
-  await page.getByLabel('Your name', { exact: true }).fill('Test Owner');
-  await page.getByRole('button', { name: 'Create my workspace' }).click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(page.getByRole('heading', { name: 'Welcome to Folio.' })).toBeVisible();
+  await expect(page.locator('.auth-story, input[type=password], input[type=email]')).toHaveCount(0);
+  const name = page.getByLabel('Your name', { exact: true });
+  const create = page.getByRole('button', { name: 'Create my workspace' });
+  const registrations: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/auth/register')) registrations.push(request.postDataJSON().name);
+  });
+  await name.fill('   ');
+  await create.click();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert')).toHaveText('Enter your name to continue.');
+  expect(registrations).toHaveLength(0);
+  await name.fill('  Test Owner  ');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.setup-preview strong')).toHaveText('Test Owner');
+  await expect(page.locator('.setup-preview .user-avatar')).toHaveText('T');
+  await page.screenshot({ path: '.local/qa/setup-desktop.png', fullPage: true });
+  await create.click();
+  await page.getByRole('button', { name: 'Skip for now' }).click();
   await expect(
     page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  expect(registrations).toEqual(['Test Owner']);
+  await page.getByRole('button', { name: 'Account menu' }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to Folio' })).toBeVisible();
   await login(page);
+});
+test('account menu opens a dedicated profile page and supports keyboard navigation', async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'Account menu' });
+  const actions = page.getByRole('group', { name: 'Account actions' });
+  await expect(trigger).toHaveText('T');
+  await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  await trigger.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(actions).toContainText('Test Owner');
+  await page.keyboard.press('Tab');
+  await expect(actions.getByRole('link', { name: 'Profile' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await actions.getByRole('link', { name: 'Profile' }).click();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const profile = page.getByRole('main');
+  await expect(profile.getByRole('heading', { name: 'Profile', level: 1 })).toBeVisible();
+  await expect(profile).toContainText('Test Owner');
+  await expect(profile).toContainText('Administrator');
+  await expect(profile).toContainText('+91 ' + ownerMobile);
+  await expect(profile).toContainText('Mobile OTP');
+  await expect(profile).toContainText('Last sign-in');
+  await expect(profile).toContainText('This is your only active session.');
+  await expect(actions).toBeHidden();
+  await page.screenshot({ path: '.local/qa/profile-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 1920, height: 960 });
+  await page.screenshot({ path: '.local/qa/profile-wide.png' });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/transactions$/);
+  await trigger.click();
+  await page.getByRole('heading', { level: 1 }).click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+test('desktop Quick add floats at the bottom right across pages and while scrolling', async ({
+  page,
+}) => {
+  await login(page);
+  const quick = page.getByRole('button', { name: 'Quick add transaction', exact: true });
+  await expect(quick).toHaveCSS('position', 'fixed');
+  await expect(quick).toHaveCSS('right', '24px');
+  await expect(quick).toHaveCSS('bottom', '24px');
+  await expect(quick).toBeInViewport({ ratio: 1 });
+  const position = await quick.boundingBox();
+  await page.screenshot({ path: '.local/qa/quick-add-desktop.png' });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await quick.boundingBox()).toEqual(position);
+  await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  await expect(page).toHaveURL(/\/transactions$/);
+  expect(await quick.boundingBox()).toEqual(position);
+  await quick.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(quick).toHaveCount(1);
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Mobile navigation' })
+      .getByRole('button', { name: 'Quick add transaction' }),
+  ).toBeVisible();
 });
 test('adds an account, income, expense, and verifies balance', async ({ page }) => {
   await login(page);
@@ -197,7 +289,7 @@ test('budget warnings, reports and responsive visual review', async ({ page }) =
   await page.getByRole('button', { name: 'Add budget', exact: true }).click();
   await page.getByLabel('Expense category').selectOption({ label: 'Food' });
   await page.getByLabel('Monthly limit').fill('1000');
-  await finish(page);
+  await finish(page, 'Add budget');
   await expect(page.getByText('Over budget by', { exact: false })).toBeVisible();
   await page.goto('/reports');
   await expect(page.getByRole('heading', { name: 'Category breakdown' })).toBeVisible();
@@ -236,11 +328,13 @@ test('self-registration isolates workspaces and the admin monitor lists current 
   await expect(page.getByRole('row').filter({ hasText: ownerMobile })).toContainText(
     'Administrator',
   );
+  await page.getByRole('button', { name: 'Account menu' }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   ownerCookies = undefined;
   await verifyNumber(page, '9000000002');
   await page.getByLabel('Your name', { exact: true }).fill('Second User');
   await page.getByRole('button', { name: 'Create my workspace', exact: true }).click();
+  await page.getByRole('button', { name: 'Skip for now' }).click();
   await expect(
     page.getByRole('heading', { name: 'A little clarity. A lot of possibility.' }),
   ).toBeVisible();

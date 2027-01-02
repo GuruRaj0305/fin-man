@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { accountBalance } from '@folio/shared';
+import { accountBalance, activityAlert } from '@folio/shared';
 import { Smartphone, ChevronRight, Download } from 'lucide-react';
 import { useWorkspace } from '../App';
 import { DeleteButton, Money } from '../components/ui';
@@ -13,7 +13,7 @@ import { suggestPayments } from './suggest';
 export function CompanionSync() {
   const { user, data, current } = useWorkspace();
   const id = JSON.stringify([user.id, user.created_at, data.currency]);
-  const { update, inbox } = useInbox();
+  const { add, inbox } = useInbox();
   const phone = usePhone();
   const client = useQueryClient();
   const lastImport = useRef<typeof phone>();
@@ -53,25 +53,29 @@ export function CompanionSync() {
       current.loans,
       inbox.memory,
     );
-    const drafts = suggestions.map((d, i) => ({ ...d, id: alerts[i].id, notification: alerts[i] }));
+    const seen = new Set(inbox.drafts.map((d) => d.id));
     const posted = new Set(data.transactions.map((t) => t.id));
-    void update((state) => {
-      const seen = new Set(state.drafts.map((d) => d.id));
-      const fresh = drafts.filter((d) => !seen.has(d.id) && !posted.has('smart_' + d.id));
-      if (state.drafts.length + fresh.length > 1000)
-        throw new Error('Make room for incoming alerts by reviewing pending payments.');
-      state.drafts.unshift(...fresh.reverse());
-    })
+    const importAlerts = async () => {
+      const fresh = suggestions
+        .map((d, i) => ({
+          ...d,
+          id: alerts[i].id,
+          notification: activityAlert.strip().parse(alerts[i]),
+        }))
+        .filter((d) => !seen.has(d.id) && !posted.has('smart_' + d.id));
+      if (fresh.length) await add(fresh.reverse());
+    };
+    void importAlerts()
       .then(() => {
         setError('');
         send('ack', { owner: id, ids: alerts.map((p) => p.id) });
       })
       .catch(() =>
         setError(
-          'Payment alerts are waiting on this phone. Check storage and clear reviewed drafts, then reopen Folio.',
+          'Payment alerts are waiting on this phone. Check your connection and review pending payments, then reopen Folio.',
         ),
       );
-  }, [phone, id, inbox, data, current.loans, update]);
+  }, [phone, id, inbox, data, current.loans, add]);
   return error ? (
     <p className="form-error" role="alert">
       {error}
@@ -151,8 +155,8 @@ export function CompanionPanel() {
         </p>
         <p>
           Android notification access can expose all alerts. Folio reads payment details only from
-          apps you choose. Only extracted payments you approve or authorize by rule go to your live
-          account. Never share a PIN or OTP.
+          apps you choose. Extracted details sync to your workspace for review. Only approved
+          payments and automatic rules update your balances. Never share a PIN or OTP.
         </p>
         <button type="button" className="btn primary" onClick={() => send('select')}>
           {active ? 'Change payment apps' : 'Choose trusted apps'}

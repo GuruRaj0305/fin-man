@@ -168,6 +168,95 @@ it('learns corrections for future captures and flags recurring and already-recor
   expect(suggestPayments([payment], 'text', db, [], emptyMemory())[0].account).toBe('');
 });
 
+it('learns a merchant category but matches the payment account independently on each receipt', () => {
+  const db = data();
+  const memory = emptyMemory();
+  const scan = (source: string) =>
+    suggestPayments([message('Paid ₹100 to Swiggy' + source)], 'screenshot', db, [], memory)[0];
+  learn(memory, {
+    ...scan('\nDebited from A/c XX8123'),
+    account: 'slice',
+    category: 'cat_shopping',
+  });
+  expect(memory.merchants['expense/swiggy']).toEqual({ category: 'cat_shopping' });
+  expect(scan('\nDebited from A/c XX8123').account).toBe('slice');
+  const card = scan('\nPaid using credit card XX1234');
+  expect(card).toMatchObject({ account: 'visa', category: 'cat_shopping' });
+  learn(memory, card);
+  expect(scan('\nDebited from A/c XX8123').account).toBe('slice');
+  expect(scan(' from HDFC').account).toBe('hdfc');
+  expect(scan('\nDebited from XX9999').account).toBe('');
+  expect(scan('')).toMatchObject({ account: '', category: 'cat_shopping' });
+});
+
+it('does not mistake a payee, UPI handle or card issuer for the payment account', () => {
+  const db = data();
+  const memory = emptyMemory();
+  memory.accounts['8123'] = 'hdfc';
+  const scan = (text: string) => suggestPayments([message(text)], 'screenshot', db, [], memory)[0];
+  expect(scan('Paid ₹350 to Slice').account).toBe('');
+  expect(scan('Paid ₹350 to Slice\nDebited from HDFC')).toMatchObject({
+    account: 'hdfc',
+    kind: 'expense',
+  });
+  expect(scan('Paid ₹350 to Cafe\ncafe@hdfc').account).toBe('');
+  expect(scan('Paid ₹350 to Cafe\ncafe@hdfc\nDebited from Slice')).toMatchObject({
+    account: 'slice',
+    kind: 'expense',
+  });
+  expect(scan('Paid ₹350 to Cafe\nA/c XX1234\nDebited from\nHDFC')).toMatchObject({
+    account: 'hdfc',
+    mask: '',
+  });
+  expect(scan('Paid ₹350 to Cafe\nA/c XX1234\nDebited from\nHDFC\nXX8123')).toMatchObject({
+    account: 'hdfc',
+    mask: '8123',
+  });
+  expect(scan('Paid ₹350 to Cafe\nXX1234@hdfc').account).toBe('');
+  expect(scan('Paid ₹350 to Cafe using HDFC credit card').account).toBe('');
+  expect(scan('Paid ₹350 to Cafe using credit card XX8123').account).toBe('');
+  db.accounts[2].name = 'HDFC Credit Card';
+  expect(scan('Paid ₹350 to Cafe using HDFC credit card')).toMatchObject({
+    account: 'visa',
+    kind: 'expense',
+  });
+});
+
+it('ignores old merchant account choices and transaction history even with one saved account', () => {
+  const db = data();
+  db.transactions.push(
+    transactionSchema.parse({
+      id: 'previous',
+      created_at,
+      date: today,
+      note: 'Swiggy',
+      amount: 15000,
+      account_id: 'slice',
+      category_id: 'cat_shopping',
+      type: 'expense',
+    }),
+  );
+  const legacy = {
+    merchants: { 'expense/swiggy': { account: 'visa', category: 'cat_food' } },
+    accounts: {},
+  };
+  const payment = message('Paid ₹100 to Swiggy');
+  for (const source of ['text', 'screenshot', 'notification', 'statement'] as const) {
+    const [draft] = suggestPayments([payment], source, db, [], legacy);
+    expect(draft).toMatchObject({ account: '', category: 'cat_food' });
+    expect(reviewDrafts([draft], db, today)[0]).toMatchObject({
+      ready: false,
+      issue: 'Choose an active account',
+    });
+  }
+  db.accounts = db.accounts.slice(0, 1);
+  const [draft] = suggestPayments([payment], 'text', db, [], emptyMemory());
+  expect(draft).toMatchObject({ account: '', category: 'cat_shopping' });
+  expect(
+    suggestPayments([message('Paid ₹100 to Cafe')], 'screenshot', db, [], emptyMemory())[0].account,
+  ).toBe('');
+});
+
 it('keeps a shared loan collection separate from the matching lender payment and requires mutual confirmation', () => {
   const db = data();
   const loan = {

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from 'react';
-import { NavLink, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import {
@@ -12,12 +12,10 @@ import {
   Flag,
   ChartNoAxesCombined,
   SlidersHorizontal,
-  Settings,
   Moon,
   Sun,
   Menu,
   X,
-  LogOut,
   Plus,
   ShieldCheck,
   ArrowUpRight,
@@ -32,10 +30,14 @@ import {
   type OtpResult,
   type Dataset,
   type AuthStatus,
-  type User,
 } from '@folio/shared';
 import { api, useSnapshot, useOverview, today, type Overview } from './lib';
 import { Loading, ErrorState } from './components/ui';
+import { Brand, SmartSiteNotice } from './components/Brand';
+import { WorkspaceSetup } from './pages/WorkspaceSetup';
+import { FirstSteps } from './onboarding/FirstSteps';
+import { isEmptyWorkspace } from './onboarding/checklist';
+import { AccountMenu, accountLinks } from './components/AccountMenu';
 import { TransactionDialog } from './components/forms';
 import { Dashboard } from './pages/Dashboard';
 import { Transactions } from './pages/Transactions';
@@ -45,6 +47,7 @@ import { AccountDetail } from './pages/AccountDetail';
 import { Investments, InvestmentDetail } from './pages/Investments';
 import { Goals, Budgets } from './pages/Planning';
 import { Reports } from './pages/Reports';
+import { ProfilePage } from './pages/Profile';
 import { SettingsPage } from './pages/Settings';
 import { AdminUsers } from './pages/AdminUsers';
 import { Connections } from './pages/Connections';
@@ -54,7 +57,7 @@ import { CompanionSync } from './smart/Companion';
 import { bindPhone, native } from './smart/companion';
 
 type Workspace = {
-  user: User;
+  user: NonNullable<AuthStatus['user']>;
   data: Dataset;
   view: Overview;
   current: Overview;
@@ -79,7 +82,7 @@ const nav = [
   { to: '/goals', label: 'Savings goals', icon: Flag },
   { to: '/budgets', label: 'Budgets', icon: SlidersHorizontal },
   { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  ...accountLinks,
 ];
 export function App() {
   const qc = useQueryClient(),
@@ -173,35 +176,9 @@ export function App() {
     </>
   );
 }
-function SmartSiteNotice() {
-  if (import.meta.env.VITE_FOLIO_SMART_SITE !== '1') return null;
-  return (
-    <div className="smart-site-notice">
-      <strong>Folio Smart</strong>
-      <span>Changes here also affect your records on fin.gururajhr.in.</span>
-    </div>
-  );
-}
-function Brand({ compact = false }: { compact?: boolean }) {
-  return (
-    <Link
-      to="/"
-      className={compact ? 'brand mobile-only' : 'brand'}
-      aria-label={compact ? 'Folio overview' : 'Folio'}
-    >
-      {!compact && (
-        <span className="brand-symbol">
-          f<span>·</span>
-        </span>
-      )}
-      <span>
-        folio<span className="brand-dot">.</span>
-      </span>
-    </Link>
-  );
-}
 function Auth({ status }: { status: AuthStatus }) {
-  const navigate = useNavigate(),
+  const { pathname } = useLocation(),
+    navigate = useNavigate(),
     qc = useQueryClient();
   const [mobile, setMobile] = useState(''),
     [code, setCode] = useState(''),
@@ -212,6 +189,10 @@ function Auth({ status }: { status: AuthStatus }) {
     [error, setError] = useState(''),
     [pending, setPending] = useState(false);
   const linking = status.user !== null;
+  // The single-use registration ticket stays in memory and is discarded on Back.
+  useEffect(() => {
+    if (pathname !== '/welcome') setTicket('');
+  }, [pathname]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = window.setInterval(() => {
@@ -225,7 +206,6 @@ function Auth({ status }: { status: AuthStatus }) {
     setError('');
     setCode('');
     setChallenge(undefined);
-    setTicket('');
     setResendAt(0);
     setSeconds(0);
   }
@@ -253,34 +233,35 @@ function Auth({ status }: { status: AuthStatus }) {
   }
   async function refresh() {
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
-    navigate('/', { replace: true });
     await qc.invalidateQueries({ queryKey: ['auth'] });
+    navigate('/', { replace: true });
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
     void perform(async () => {
-      if (ticket) {
-        await api('/auth/register', 'POST', {
-          mobile,
-          ticket,
-          name: String(form.get('name')).trim(),
-        });
-      } else if (challenge) {
-        const result = await api<OtpResult>('/auth/otp/verify', 'POST', {
-          mobile,
-          challenge_id: challenge.challenge_id,
-          code,
-        });
-        if ('ticket' in result) {
-          setTicket(result.ticket);
-          setCode('');
-          setResendAt(0);
-          return;
-        }
-      } else return send();
-      await refresh();
+      if (!challenge) return send();
+      const result = await api<OtpResult>('/auth/otp/verify', 'POST', {
+        mobile,
+        challenge_id: challenge.challenge_id,
+        code,
+      });
+      if ('ticket' in result) {
+        restart();
+        setTicket(result.ticket);
+        navigate('/welcome');
+      } else await refresh();
     });
+  }
+  if (pathname === '/welcome') {
+    if (!ticket || linking) return <Navigate to="/" replace />;
+    return (
+      <WorkspaceSetup
+        mobile={mobile}
+        ticket={ticket}
+        onChangeNumber={() => navigate('/', { replace: true })}
+        onComplete={refresh}
+      />
+    );
   }
   return (
     <main className="auth-layout">
@@ -323,45 +304,26 @@ function Auth({ status }: { status: AuthStatus }) {
         </div>
         <form className="auth-form" onSubmit={submit}>
           <SmartSiteNotice />
-          <div className="eyebrow">
-            {ticket ? 'NEW WORKSPACE' : linking ? 'ACCOUNT UPDATE' : 'SECURE SIGN-IN'}
-          </div>
+          <div className="eyebrow">{linking ? 'ACCOUNT UPDATE' : 'SECURE SIGN-IN'}</div>
           <h2>
-            {ticket
-              ? 'What’s your name?'
-              : challenge
-                ? 'Enter your OTP'
-                : linking
-                  ? 'Link your mobile'
-                  : status.needs_setup
-                    ? 'Set up Folio'
-                    : 'Sign in to Folio'}
+            {challenge
+              ? 'Enter your OTP'
+              : linking
+                ? 'Link your mobile'
+                : status.needs_setup
+                  ? 'Set up Folio'
+                  : 'Sign in to Folio'}
           </h2>
           <p aria-live="polite">
-            {ticket
-              ? `+91 ${mobile} is verified. Create a new workspace with this number.`
-              : challenge
-                ? challenge.delivery === 'console'
-                  ? `Your code for +91 ${mobile} is in the local API terminal. It expires in ${challenge.expires_in / 60} minutes.`
-                  : `We sent a six-digit code to +91 ${mobile}. It expires in ${challenge.expires_in / 60} minutes.`
-                : linking
-                  ? `Verify a mobile number to keep using ${status.user?.name}’s workspace. This signs out other devices.`
-                  : 'Use your mobile number to sign in or create a new account.'}
+            {challenge
+              ? challenge.delivery === 'console'
+                ? `Your code for +91 ${mobile} is in the local API terminal. It expires in ${challenge.expires_in / 60} minutes.`
+                : `We sent a six-digit code to +91 ${mobile}. It expires in ${challenge.expires_in / 60} minutes.`
+              : linking
+                ? `Verify a mobile number to keep using ${status.user?.name}’s workspace. This signs out other devices.`
+                : 'Use your mobile number to sign in or create a new account.'}
           </p>
-          {ticket ? (
-            <label className="field">
-              <span>Your name</span>
-              <input
-                key="name"
-                name="name"
-                autoComplete="name"
-                autoFocus
-                required
-                pattern=".*\S.*"
-                maxLength={120}
-              />
-            </label>
-          ) : challenge ? (
+          {challenge ? (
             <label className="field">
               <span>One-time code</span>
               <input
@@ -405,14 +367,12 @@ function Auth({ status }: { status: AuthStatus }) {
           )}
           <button
             className="btn primary auth-submit"
-            disabled={pending || !navigator.onLine || (!!challenge && !ticket && code.length !== 6)}
+            disabled={pending || !navigator.onLine || (!!challenge && code.length !== 6)}
           >
             {pending ? (
               <>
                 <Loader2 size={18} className="spin" /> Please wait…
               </>
-            ) : ticket ? (
-              'Create my workspace'
             ) : challenge ? (
               linking ? (
                 'Verify and link'
@@ -425,7 +385,7 @@ function Auth({ status }: { status: AuthStatus }) {
             <ArrowUpRight size={18} />
           </button>
           <div className="auth-options">
-            {challenge && !ticket && (
+            {challenge && (
               <button
                 className="text-btn"
                 type="button"
@@ -460,11 +420,9 @@ function Auth({ status }: { status: AuthStatus }) {
           <div className="auth-reassurance">
             <ShieldCheck size={16} />
             <span>
-              {ticket
-                ? 'Already have a workspace? Link this number from a signed-in device or contact your administrator before creating a new one.'
-                : challenge
-                  ? 'Keep this code private. Folio will never ask you to share it.'
-                  : 'Your financial records stay private to your account.'}
+              {challenge
+                ? 'Keep this code private. Folio will never ask you to share it.'
+                : 'Your financial records stay private to your account.'}
             </span>
           </div>
         </form>
@@ -478,7 +436,7 @@ function WorkspaceApp({
   theme,
   setTheme,
 }: {
-  user: User;
+  user: Workspace['user'];
   theme: string;
   setTheme: (v: string) => void;
 }) {
@@ -488,10 +446,12 @@ function WorkspaceApp({
     current = useOverview(today().slice(0, 7), user.id),
     [drawer, setDrawer] = useState(false),
     [quick, setQuick] = useState<'guided' | 'form' | null>(null),
-    [logoutError, setLogoutError] = useState(''),
     [install, setInstall] = useState<Event | null>(null);
   const location = useLocation(),
     qc = useQueryClient();
+  // The picker handles failed attempts to return to this month. Pages that
+  // depend on current balances still require a successful current overview.
+  const browsingMonths = ['/', '/budgets', '/reports'].includes(location.pathname);
   const activity = useQuery({
     queryKey: ['social-activity', user.id],
     queryFn: () =>
@@ -532,17 +492,6 @@ function WorkspaceApp({
     window.addEventListener('beforeinstallprompt', handler);
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
-  const logout = async () => {
-    try {
-      await api('/auth/logout', 'POST', {});
-      qc.setQueryData<AuthStatus>(['auth'], (previous) =>
-        previous ? { ...previous, authenticated: false, user: null } : previous,
-      );
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
-    } catch (e) {
-      setLogoutError((e as Error).message);
-    }
-  };
   const name =
     nav.find((n) => (n.to === '/' ? location.pathname === '/' : location.pathname.startsWith(n.to)))
       ?.label ??
@@ -553,6 +502,49 @@ function WorkspaceApp({
         : location.pathname === '/admin/users'
           ? 'Admin monitor'
           : 'Overview');
+  const workspace = snapshot.data &&
+    overview.data &&
+    current.data && {
+      user,
+      data: snapshot.data,
+      view: overview.data,
+      current: current.data,
+      month,
+      setMonth,
+      theme,
+      setTheme,
+    };
+  const editingSetup = location.pathname === '/get-started';
+  const stage = user.onboarding?.stage;
+  const inSetup = stage === 'interests' || stage === 'account';
+  const [deferred, setDeferred] = useState(false);
+  useEffect(() => {
+    // The first account advances setup in the same database transaction.
+    if (inSetup && snapshot.data?.accounts.length) {
+      void qc.invalidateQueries({ queryKey: ['auth'] });
+    }
+  }, [inSetup, snapshot.data?.accounts.length, qc]);
+  if (
+    workspace &&
+    (editingSetup ||
+      (location.pathname === '/' &&
+        inSetup &&
+        !deferred &&
+        new URLSearchParams(location.search).get('tour') !== '1' &&
+        isEmptyWorkspace(workspace.data)))
+  ) {
+    return (
+      <CurrencyContext.Provider value={workspace.data.currency}>
+        <WorkspaceContext.Provider value={workspace}>
+          <FirstSteps
+            key={String(editingSetup)}
+            editing={editingSetup}
+            onDefer={() => setDeferred(true)}
+          />
+        </WorkspaceContext.Provider>
+      </CurrencyContext.Provider>
+    );
+  }
   return (
     <div className="app-layout">
       {drawer && (
@@ -562,7 +554,7 @@ function WorkspaceApp({
           onClick={() => setDrawer(false)}
         />
       )}
-      <aside className={`sidebar ${drawer ? 'is-open' : ''}`}>
+      <aside className={`sidebar ${drawer ? 'is-open' : ''}`} data-tour="navigation">
         <div className="sidebar-brand">
           <Brand />
           <button
@@ -573,18 +565,15 @@ function WorkspaceApp({
             <X size={20} />
           </button>
         </div>
-        <div className="workspace-name">
-          <span className="workspace-avatar">{user.name.charAt(0).toUpperCase()}</span>
-          <div>
-            {user.name}
-            <small>{user.role === 'admin' ? 'Administrator' : 'Personal workspace'}</small>
-          </div>
-          <span className="tiny-dot" />
-        </div>
         <span className="nav-label">YOUR FINANCES</span>
         <nav aria-label="Main navigation">
           {nav.slice(0, 5).map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.to === '/'}>
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.to === '/'}
+              data-tour={n.to === '/transactions' ? 'transactions' : undefined}
+            >
               <n.icon size={19} strokeWidth={1.7} />
               {n.label}
             </NavLink>
@@ -641,19 +630,6 @@ function WorkspaceApp({
               Admin monitor
             </NavLink>
           )}
-          <NavLink to="/settings">
-            <Settings size={19} />
-            Settings
-          </NavLink>
-          <button onClick={() => void logout()} className="logout">
-            <LogOut size={18} />
-            Sign out
-          </button>
-          {logoutError && (
-            <p role="alert" className="form-error">
-              {logoutError}
-            </p>
-          )}
           <span className="sidebar-private">
             <ShieldCheck size={12} />
             Your money stays yours.
@@ -703,16 +679,18 @@ function WorkspaceApp({
               )}
             </button>
             <span className="header-divider" />
-            <span className="user-avatar" aria-label="Your workspace">
-              {user.name.charAt(0).toUpperCase()}
-            </span>
+            <AccountMenu key={location.key} user={user} />
           </div>
         </header>
         <main className="main-content">
           <SmartSiteNotice />
           {snapshot.isPending || overview.isPending || current.isPending ? (
             <Loading />
-          ) : snapshot.isError || overview.isError || current.isError ? (
+          ) : !workspace ||
+            snapshot.isError ||
+            overview.isError ||
+            current.isLoadingError ||
+            (current.isRefetchError && !browsingMonths) ? (
             <ErrorState
               error={snapshot.error ?? overview.error ?? current.error!}
               retry={() => {
@@ -722,22 +700,12 @@ function WorkspaceApp({
               }}
             />
           ) : (
-            <CurrencyContext.Provider value={snapshot.data.currency}>
-              <WorkspaceContext.Provider
-                value={{
-                  user,
-                  data: snapshot.data,
-                  view: overview.data,
-                  current: current.data,
-                  month,
-                  setMonth,
-                  theme,
-                  setTheme,
-                }}
-              >
+            <CurrencyContext.Provider value={workspace.data.currency}>
+              <WorkspaceContext.Provider value={workspace}>
                 {native && <CompanionSync />}
                 <Routes>
                   <Route path="/" element={<Dashboard />} />
+                  <Route path="/welcome" element={<Navigate to="/" replace />} />
                   <Route path="/transactions" element={<Transactions />} />
                   <Route path="/accounts" element={<Accounts />} />
                   <Route path="/accounts/:id" element={<AccountDetail />} />
@@ -754,6 +722,7 @@ function WorkspaceApp({
                   <Route path="/goals" element={<Goals />} />
                   <Route path="/budgets" element={<Budgets />} />
                   <Route path="/reports" element={<Reports />} />
+                  <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route
                     path="/admin/users"
@@ -797,6 +766,7 @@ function WorkspaceApp({
       <button
         type="button"
         className="btn primary floating-quick-add"
+        data-tour="quick"
         aria-label="Quick add transaction"
         aria-haspopup="dialog"
         disabled={!snapshot.data || !navigator.onLine}
@@ -805,17 +775,18 @@ function WorkspaceApp({
         <Plus size={22} aria-hidden="true" />
         Quick add
       </button>
-      <nav className="bottom-nav" aria-label="Mobile navigation">
+      <nav className="bottom-nav" aria-label="Mobile navigation" data-tour="navigation">
         <NavLink to="/cards">
           <CreditCard size={21} />
           <span>Credit cards</span>
         </NavLink>
-        <NavLink to="/transactions">
+        <NavLink to="/transactions" data-tour="transactions">
           <ArrowLeftRight size={21} />
           <span>Activity</span>
         </NavLink>
         <button
           className="mobile-add"
+          data-tour="quick"
           aria-label="Quick add transaction"
           aria-haspopup="dialog"
           disabled={!snapshot.data || !navigator.onLine}
@@ -833,21 +804,5 @@ function WorkspaceApp({
         </button>
       </nav>
     </div>
-  );
-}
-export function MonthPicker() {
-  const { month, setMonth } = useWorkspace();
-  return (
-    <label className="month-picker">
-      <span className="sr-only">Selected month</span>
-      <input
-        aria-label="Selected month"
-        type="month"
-        value={month}
-        onChange={(e) => {
-          if (e.target.value) setMonth(e.target.value);
-        }}
-      />
-    </label>
   );
 }

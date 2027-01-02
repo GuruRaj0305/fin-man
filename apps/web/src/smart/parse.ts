@@ -127,21 +127,21 @@ function normalizeMasks(raw: string) {
 export function accountEnding(text: string) {
   return readEnding(normalizeMasks(text));
 }
+// A UPI handle can mention the payee's bank. If the receipt labels the
+// debit section, keep the issuer and ending together across line breaks.
+export function paymentAccountText(raw: string) {
+  const text = raw.replace(/\S+@\S+/g, ' ');
+  const debit = text.split(/\b(?:debited from|paid (?:from|using)|charged to)\b/i, 2)[1];
+  return debit === undefined ? text : debit.split(/\b(?:to|at|payee)\b/i, 1)[0];
+}
 function readEnding(normalized: string) {
+  const text = paymentAccountText(normalized);
   const masked = /\bXX(\d{2,4})\b/gi;
   const labelled =
     /\b(?:card|a\/c|acct?|account|ending)(?:\s+(?:no\.?|ending|in|with))*\s*[:#.-]?\s*(?:[x*•●×]\s*)?(\d{4})\b/gi;
-  function unique(value: string) {
-    const digits = new Set(Array.from(value.matchAll(masked), (m) => m[1]));
-    for (const m of value.matchAll(labelled)) digits.add(m[1]);
-    if (digits.size > 1) return '';
-    return digits.values().next().value;
-  }
-  // A counterparty may also have masked digits. Prefer the explicitly debited side.
-  const debit = normalized.match(
-    /\b(?:debited from|paid (?:from|using)|charged to)\b\s*[:-]?\s*([^\n]{0,65})/i,
-  );
-  return (debit && unique(debit[1])) ?? unique(normalized) ?? '';
+  const digits = new Set(Array.from(text.matchAll(masked), (m) => m[1]));
+  for (const m of text.matchAll(labelled)) digits.add(m[1]);
+  return digits.size === 1 ? [...digits][0] : '';
 }
 
 // Preserve line boundaries while looking for the payee. Stop before receipt

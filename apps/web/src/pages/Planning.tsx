@@ -2,7 +2,8 @@ import { EntryDialog, EntryDate, Step, MoneyStep, Optional } from '../components
 import { useState } from 'react';
 import { Flag, Plus, Sprout, AlertCircle, Pencil } from 'lucide-react';
 import type { Goal, Budget } from '@folio/shared';
-import { useWorkspace, MonthPicker } from '../App';
+import { useWorkspace } from '../App';
+import { MonthPicker } from '../components/MonthPicker';
 import { useSave, displayDate, percent } from '../lib';
 import { GoalDialog, BudgetDialog } from '../components/forms';
 import {
@@ -164,6 +165,8 @@ export function Goals() {
 export function Budgets() {
   const { data, view, month } = useWorkspace(),
     [edit, setEdit] = useState<Budget | true | null>(null);
+  const monthRequest = useState<string | null>(null);
+  const [, requestMonth] = monthRequest;
   const total = view.budgets.reduce((s, b) => s + b.amount, 0),
     spent = view.budgets.reduce((s, b) => s + b.spent, 0);
   return (
@@ -174,7 +177,7 @@ export function Budgets() {
         description="Gentle guardrails for your everyday spending."
         action={
           <div className="heading-actions">
-            <MonthPicker />
+            <MonthPicker request={monthRequest} />
             <AddButton onClick={() => setEdit(true)}>Add budget</AddButton>
           </div>
         }
@@ -256,6 +259,7 @@ export function Budgets() {
           data={data}
           month={month}
           existing={edit === true ? undefined : edit}
+          onSaved={requestMonth}
           onClose={() => setEdit(null)}
         />
       )}

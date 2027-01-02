@@ -172,11 +172,23 @@ export type Overview = {
   budgets: (Budget & { spent: number; remaining: number; percent: number; over: boolean })[];
   recent: Transaction[];
 };
-export function useOverview(month: string, userId: number) {
+export function useOverview(month: string, userId: number, enabled = true) {
+  const date = today();
   return useQuery({
-    queryKey: ['overview', userId, month, today()],
-    queryFn: () => api<Overview>(`/overview?month=${month}&today=${today()}`),
+    queryKey: ['overview', userId, month, date],
+    queryFn: ({ signal }) =>
+      api<Overview>(`/overview?month=${month}&today=${date}`, 'GET', undefined, signal),
+    enabled,
   });
+}
+export function displayMonth(month: string) {
+  return new Date(`${month}-01T12:00:00`).toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  });
+}
+export function validYear(year: string) {
+  return /^\d{4}$/.test(year) && Number(year) >= 1900;
 }
 export async function download(path: string, filename: string) {
   const response = await fetch(`${base}${path}`, {

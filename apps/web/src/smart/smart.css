@@ -7,7 +7,7 @@
   border-radius: 5px;
   background: #dba03f1c;
   padding: 9px 12px;
-  font-size: 13px;
+  font-size: var(--type-label);
   line-height: 1.45;
   margin-bottom: 18px;
 }
@@ -39,14 +39,14 @@
   margin-right: auto;
 }
 .smart-title h2 {
-  font-size: 16px;
+  font-size: var(--type-title);
   font-weight: 600;
   line-height: 1.45;
 }
 .smart-title p,
 .smart-privacy,
 .smart-label {
-  font-size: 12px;
+  font-size: var(--type-small);
   color: var(--muted);
 }
 .smart-icon {
@@ -85,7 +85,7 @@
   padding: 8px 13px;
   min-height: 42px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--type-label);
   font-weight: 550;
   justify-content: center;
   gap: 7px;
@@ -126,7 +126,7 @@ dialog .smart-actions button {
   color: var(--green);
 }
 .smart-filter b {
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   margin-left: 3px;
 }
@@ -165,11 +165,11 @@ dialog .smart-actions button {
 .smart-info strong,
 .smart-total {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .smart-info span,
 .smart-info small {
-  font-size: 12px;
+  font-size: var(--type-small);
   color: var(--muted);
 }
 .smart-info small.smart-reason {
@@ -204,7 +204,7 @@ dialog .smart-actions button {
 }
 .smart-dialog .dialog-body > .hint {
   margin-bottom: 16px;
-  font-size: 12px;
+  font-size: var(--type-small);
 }
 .smart-dialog .smart-item {
   padding: 13px 0;
@@ -216,6 +216,14 @@ dialog .smart-actions button {
   border-radius: 10px;
   padding: 4px 10px;
   margin-top: 14px;
+}
+.smart-move {
+  flex-wrap: wrap;
+  padding: 14px;
+  font-size: var(--type-small);
+}
+.smart-move span {
+  flex: 1 1 360px;
 }
 .smart-notice .icon-btn {
   margin-left: auto;
@@ -287,7 +295,7 @@ dialog .smart-actions button {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--type-small);
   color: var(--muted);
 }
 .smart-scan p svg {
@@ -407,7 +415,6 @@ dialog .smart-actions button {
     flex: 1;
   }
   .smart-head > .smart-actions {
-    order: 3;
     width: 100%;
   }
   .smart-actions button {
@@ -434,7 +441,7 @@ dialog .smart-actions button {
     gap: 2px;
   }
   .smart-filter button {
-    font-size: 11px;
+    font-size: var(--type-caption);
     padding: 4px 1px;
     min-height: 44px;
   }
@@ -455,13 +462,13 @@ dialog .smart-actions button {
     gap: 2px;
   }
   .smart-info small {
-    font-size: 11px;
+    font-size: var(--type-small);
   }
   .smart-open > svg {
     display: none;
   }
   .smart-total {
-    font-size: 13px;
+    font-size: var(--type-label);
   }
   dialog.smart-dialog {
     margin: auto auto 0;
@@ -486,7 +493,7 @@ dialog .smart-actions button {
     flex: 1;
     min-height: 50px;
     border-radius: 12px;
-    font-size: 15px;
+    font-size: var(--type-lead);
   }
   .smart-dialog .field input,
   .smart-dialog .field select,
@@ -495,7 +502,7 @@ dialog .smart-actions button {
     min-height: 46px;
   }
   .smart-dialog .field > span {
-    font-size: 13px;
+    font-size: var(--type-small);
   }
   .smart-dialog .form-grid {
     gap: 0 10px;
@@ -513,7 +520,7 @@ dialog .smart-actions button {
 }
 @media (max-width: 380px) {
   .smart-actions button {
-    font-size: 12px;
+    font-size: var(--type-small);
     gap: 4px;
   }
   .smart-dialog .form-grid {
@@ -544,7 +551,7 @@ dialog .smart-actions button {
   gap: 5px;
   overflow-wrap: anywhere;
   line-height: 1.45;
-  font-size: 14px;
+  font-size: var(--type-body);
   margin-bottom: 14px;
 }
 .smart-preview strong {
@@ -554,11 +561,11 @@ dialog .smart-actions button {
 }
 .smart-preview b {
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--type-lead);
 }
 .smart-preview > span:first-child {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .smart-edit-amount,
 .smart-edit-details {
@@ -601,7 +608,7 @@ dialog .smart-actions button {
   border-radius: 14px;
   background: var(--hover);
   color: var(--green);
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .smart-panel .phone-overview {
   margin: 16px 0 0;
@@ -618,13 +625,13 @@ dialog .smart-actions button {
 .phone-rule small {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-small);
   margin-top: 3px;
 }
 .phone-settings {
   border-top: 1px solid var(--line);
   margin-top: 14px;
-  font-size: 13px;
+  font-size: var(--type-label);
 }
 .phone-settings summary {
   cursor: pointer;
@@ -655,7 +662,7 @@ dialog .smart-actions button {
   border-top: 1px solid var(--line);
 }
 .phone-consent {
-  font-size: 13px;
+  font-size: var(--type-label);
   line-height: 1.55;
   padding: 14px 0;
 }
@@ -674,7 +681,7 @@ dialog .smart-actions button {
   padding-top: 4px;
 }
 .payment-flow .quick-full {
-  font-size: 13px;
+  font-size: var(--type-label);
 }
 .payment-flow .smart-label {
   margin-bottom: 10px;
@@ -700,7 +707,7 @@ dialog .smart-actions button {
   font-weight: 600;
 }
 .payment-context span {
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .payment-flow .smart-preview {
   text-align: center;
@@ -716,13 +723,13 @@ dialog .smart-actions button {
   padding: 12px 4px;
   min-height: 50px;
   border-bottom: 1px solid var(--line);
-  font-size: 14px;
+  font-size: var(--type-body);
   overflow-wrap: anywhere;
 }
 .payment-fields button span,
 .payment-reference span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .payment-fields strong,
 .payment-reference strong {
@@ -785,7 +792,7 @@ dialog .smart-actions button {
 @media (max-width: 365px) {
   .payment-flow .quick-categories button {
     padding-inline: 5px;
-    font-size: 12px;
+    font-size: var(--type-small);
   }
   .payment-flow .quick-categories .quick-icon {
     display: none;

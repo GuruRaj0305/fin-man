@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  Check,
-  ChevronRight,
-  Copy,
-  HelpCircle,
-  SlidersHorizontal,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { Check, ChevronRight, Copy, HelpCircle, Sparkles, X } from 'lucide-react';
 import { CASH_SHORTCUT, type Dataset } from '@folio/shared';
 import { useWorkspace } from '../App';
 import { displayDate, today } from '../lib';
@@ -16,9 +8,10 @@ import { Dialog, Money } from '../components/ui';
 import { Capture, SmartActions } from './Capture';
 import { ScreenshotReader } from './reader';
 import { useInbox } from './inbox';
+import { LegacyInbox } from './LegacyInbox';
 import { CompanionPanel } from './Companion';
 import { ReviewPayment } from './PaymentReview';
-import { accountLabel, emptyMemory, kinds, reviewDrafts, type Draft } from './suggest';
+import { accountLabel, kinds, reviewDrafts, type Draft } from './suggest';
 import './smart.css';
 
 type Review = ReturnType<typeof reviewDrafts>[number];
@@ -79,11 +72,11 @@ export function SmartActivity() {
     p.delete('capture');
     setParams(p, { replace: true });
   };
-  const { inbox, failed, add, approve, remove, update } = useInbox();
+  const { inbox, failed, retry, add, approve, remove, update } = useInbox();
   const [filter, setFilter] = useState<'all' | 'ready' | 'review' | 'duplicates'>('all');
   const [limit, setLimit] = useState(5);
   const [dialog, setDialog] = useState<
-    'forget' | Draft | { action: 'approve' | 'clear'; rows: Review[] } | null
+    Draft | { action: 'approve' | 'clear'; rows: Review[] } | null
   >(null);
   const [notice, setNotice] = useState('');
   const [ignored, setIgnored] = useState<Draft>();
@@ -113,11 +106,13 @@ export function SmartActivity() {
       setError((e as Error).message);
     }
   }
-  if (failed)
+  if (failed && !inbox)
     return (
       <p className="form-error" role="alert">
-        Smart Activity needs browser storage. Allow site data and refresh. Quick Add is still
-        available.
+        Couldn’t load Smart Activity. Check your connection.{' '}
+        <button type="button" className="text-btn" onClick={() => void retry()}>
+          Try again
+        </button>
       </p>
     );
   if (!inbox) return null;
@@ -139,15 +134,8 @@ export function SmartActivity() {
           </div>
         </div>
         <SmartActions open={(capture) => setParams({ capture })} />
-        <button
-          type="button"
-          className="icon-btn smart-settings"
-          aria-label="Smart Activity settings"
-          onClick={() => setDialog('forget')}
-        >
-          <SlidersHorizontal size={18} />
-        </button>
       </div>
+      <LegacyInbox move={update} />
       <CompanionPanel />
       {notice && (
         <div className="smart-notice" role="status">
@@ -260,8 +248,9 @@ export function SmartActivity() {
           memory={inbox.memory}
           onClose={close}
           add={async (drafts) => {
-            await add(drafts);
-            if (drafts.length === 1) setDialog(drafts[0]);
+            const saved = await add(drafts);
+            if (drafts.length === 1)
+              setDialog(saved.drafts.find((d) => d.id === drafts[0].id) ?? null);
             noticeOf(
               drafts.length === 1
                 ? 'Added to review.'
@@ -270,48 +259,42 @@ export function SmartActivity() {
           }}
         />
       )}
-      {dialog && typeof dialog !== 'string' && 'id' in dialog && (
+      {dialog && 'id' in dialog && (
         <ReviewPayment
           initial={dialog}
           pending={inbox.drafts}
           onClose={() => setDialog(null)}
           approve={(d, distinct) => commit([d], distinct, dialog)}
-          keep={(d) =>
-            update((inbox) => {
-              if (
-                JSON.stringify(inbox.drafts.find((row) => row.id === d.id)) !==
-                JSON.stringify(dialog)
-              )
-                throw new Error('This draft has changed. Reopen it to review the latest version.');
-              inbox.drafts = inbox.drafts.map((row) => (row.id === d.id ? d : row));
-            })
-          }
+          keep={async (d) => {
+            if (
+              JSON.stringify(inbox.drafts.find((row) => row.id === d.id)) !== JSON.stringify(dialog)
+            )
+              throw new Error('This draft has changed. Reopen it to review the latest version.');
+            await update({ action: 'edit', draft: d });
+          }}
         />
       )}
-      {dialog &&
-        typeof dialog !== 'string' &&
-        'action' in dialog &&
-        dialog.action === 'approve' && (
-          <Dialog
-            className="smart-dialog"
-            title="Approve ready payments"
-            submit="Confirm approval"
-            submitDisabled={dialog.rows.some((item) => !ready.some((r) => r.draft === item.draft))}
-            onClose={() => setDialog(null)}
-            onSubmit={() => commit(dialog.rows.map((r) => r.draft))}
-          >
-            <p>
-              These {dialog.rows.length} entries will update your balances. Other suggestions stay
-              pending.
-            </p>
-            {dialog.rows.map((row) => (
-              <div className="smart-item" key={row.draft.id}>
-                <Summary row={row} />
-              </div>
-            ))}
-          </Dialog>
-        )}
-      {dialog && typeof dialog !== 'string' && 'action' in dialog && dialog.action === 'clear' && (
+      {dialog && 'action' in dialog && dialog.action === 'approve' && (
+        <Dialog
+          className="smart-dialog"
+          title="Approve ready payments"
+          submit="Confirm approval"
+          submitDisabled={dialog.rows.some((item) => !ready.some((r) => r.draft === item.draft))}
+          onClose={() => setDialog(null)}
+          onSubmit={() => commit(dialog.rows.map((r) => r.draft))}
+        >
+          <p>
+            These {dialog.rows.length} entries will update your balances. Other suggestions stay
+            pending.
+          </p>
+          {dialog.rows.map((row) => (
+            <div className="smart-item" key={row.draft.id}>
+              <Summary row={row} />
+            </div>
+          ))}
+        </Dialog>
+      )}
+      {dialog && 'action' in dialog && dialog.action === 'clear' && (
         <Dialog
           title="Clear pending payments?"
           submit="Clear pending"
@@ -323,38 +306,8 @@ export function SmartActivity() {
           }}
         >
           <p>
-            Remove {dialog.rows.length} suggestions from this device. Saved transactions stay
-            unchanged.
-          </p>
-        </Dialog>
-      )}
-      {dialog === 'forget' && (
-        <Dialog
-          title="Smart Activity settings"
-          submit="Save preferences"
-          onClose={() => setDialog(null)}
-          onSubmit={(f) =>
-            update((state) => {
-              state.learning = f.has('learn');
-              if (f.has('forget') || !state.learning) state.memory = emptyMemory();
-            })
-          }
-        >
-          <p>
-            Pending payments and learned matches are private to this workspace and browser. Clearing
-            site data removes them. Uploaded images and original messages are not stored.
-          </p>
-          <label className="loan-check">
-            <input type="checkbox" name="learn" defaultChecked={inbox.learning} />
-            Remember approved merchant categories and account endings
-          </label>
-          <label className="loan-check">
-            <input type="checkbox" name="forget" />
-            Forget learned matches
-          </label>
-          <p className="hint">
-            Switching off learning also clears saved matches. Folio can still suggest categories
-            from your transaction history.
+            Remove {dialog.rows.length} suggestions from this workspace on all devices. Saved
+            transactions stay unchanged.
           </p>
         </Dialog>
       )}

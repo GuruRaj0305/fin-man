@@ -113,6 +113,18 @@ test('transaction rows and details show historical balances for expenses, income
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Toggle dark mode' }).click();
+  const filters = page.getByRole('button', { name: /^Filters/ });
+  await expect(filters).toHaveAttribute('aria-expanded', 'false');
+  await filters.click();
+  await page.getByLabel('Filter by type').selectOption('transfer');
+  await filters.click();
+  await expect(filters).toHaveText('Filters (1)');
+  await expect(row('Monthly income')).toBeHidden();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(row('Monthly income')).toBeVisible();
+  const ledger = page.locator('.transaction-table');
+  expect(await ledger.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await ledger.screenshot({ path: '.local/qa/transaction-list-mobile.png' });
   await row('Wallet top-up')
     .getByRole('button', { name: 'View transaction: Wallet top-up' })
     .click();

@@ -17,7 +17,7 @@ dialog.quick-add {
 }
 .quick-add .dialog-head h2 {
   margin-right: auto;
-  font-size: 18px;
+  font-size: var(--type-title);
   font-weight: 600;
   outline: none;
 }
@@ -82,7 +82,7 @@ dialog.quick-add {
   margin: 0;
 }
 .quick-add .transaction-types > button {
-  font-size: 13px;
+  font-size: var(--type-label);
   min-height: 44px;
   border-radius: 9px;
   padding: 6px 2px;
@@ -158,7 +158,7 @@ dialog.quick-add {
 .quick-add .btn.primary {
   min-height: 52px;
   width: 100%;
-  font-size: 15px;
+  font-size: var(--type-body);
   border-radius: 12px;
 }
 .quick-add .dialog-actions {
@@ -184,7 +184,7 @@ dialog.quick-add {
 }
 .quick-summary.review span {
   width: 100%;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .quick-summary.review strong {
   font-size: clamp(24px, 8vw, 34px);
@@ -228,7 +228,7 @@ dialog.quick-add {
   margin-top: 18px;
 }
 .quick-add section h3 {
-  font-size: 12px;
+  font-size: var(--type-small);
   color: var(--muted);
   margin-bottom: 9px;
 }
@@ -246,7 +246,7 @@ dialog.quick-add {
   gap: 10px;
   min-height: 58px;
   border-bottom: 1px solid var(--line);
-  font-size: 14px;
+  font-size: var(--type-body);
   overflow-wrap: anywhere;
 }
 .quick-icon {
@@ -258,7 +258,7 @@ dialog.quick-add {
   border-radius: 13px;
   padding: 9px;
   border: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .quick-accounts svg:last-child,
 .quick-row > svg,
@@ -285,14 +285,14 @@ dialog.quick-add {
   color: var(--muted);
 }
 .quick-review .hint {
-  font-size: 12px;
+  font-size: var(--type-small);
   margin-top: 10px;
 }
 .quick-dates {
   margin: 20px 0 12px;
 }
 .quick-dates button {
-  font-size: 13px;
+  font-size: var(--type-small);
   padding: 0 4px;
   transition: none;
 }
@@ -306,7 +306,7 @@ dialog.quick-add {
 .quick-add summary {
   list-style: none;
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .quick-add summary::-webkit-details-marker {
   display: none;
@@ -319,7 +319,7 @@ dialog.quick-add {
 }
 .quick-add .field > label,
 .quick-add .field > span {
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .quick-add .tag-input .searchable-select-options {
   top: auto;
@@ -327,7 +327,7 @@ dialog.quick-add {
 }
 .quick-add .tag-input [role='option'] {
   min-height: 44px;
-  font-size: 14px;
+  font-size: var(--type-label);
 }
 @media (max-width: 360px) {
   .quick-add .quick-categories button {
@@ -339,7 +339,7 @@ dialog.quick-add {
     height: 30px;
   }
   .quick-add .transaction-types > button {
-    font-size: 12px;
+    font-size: var(--type-caption);
   }
 }
 @media (max-height: 630px) {

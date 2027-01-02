@@ -5,11 +5,18 @@ import {
   movementKeys,
   paymentReferenceSchema,
   type Account,
+  type ActivityDraft as Draft,
+  type ActivityMemory as Memory,
   type Dataset,
   type Transaction,
 } from '@folio/shared';
-import { accountEnding, type Payment, type Source } from './parse';
-import type { Alert } from './companion';
+import { accountEnding, paymentAccountText, type Payment, type Source } from './parse';
+export {
+  emptyMemory,
+  learn,
+  type ActivityDraft as Draft,
+  type ActivityMemory as Memory,
+} from '@folio/shared';
 
 type LoanCandidate = {
   loan: Account;
@@ -28,33 +35,6 @@ export const kinds = {
   buy: 'Investment purchase',
 };
 export type Kind = keyof typeof kinds;
-export type Draft = {
-  notification?: Alert;
-  reference?: string;
-  amounts?: number[];
-  checkKind?: boolean;
-  id: string;
-  source: Source;
-  date: string;
-  amount: number;
-  note: string;
-  kind: Kind;
-  account: string;
-  category: string;
-  destination: string;
-  related: string;
-  merchant: string;
-  mask: string;
-  warning: string;
-  recurring: boolean;
-  interest?: number;
-  units?: string;
-};
-export type Memory = {
-  merchants: Record<string, { category: string; account: string }>;
-  accounts: Record<string, string>;
-};
-export const emptyMemory = (): Memory => ({ merchants: {}, accounts: {} });
 const hints: [RegExp, string][] = [
   [/\b(salary|payroll)\b/, 'cat_salary'],
   [/\b(interest)\b/, 'cat_interest'],
@@ -176,37 +156,49 @@ export function suggestPayments(
     const text = norm(raw);
     // Statement narration often includes a counterparty's account number.
     const mask =
-      p.mask ||
-      accountEnding(p.account || (source === 'statement' ? '' : raw)) ||
-      p.account?.match(/\d{4}$/)?.[0] ||
-      '';
+      p.mask ??
+      (accountEnding(p.account || (source === 'statement' ? '' : raw)) ||
+        p.account?.match(/\d{4}$/)?.[0] ||
+        '');
     const cash = accounts.filter((a) => a.type === 'cash');
     const wallet = only(cash)?.id ?? (!cash.length ? CASH_SHORTCUT : '');
     const atm = /\batm\b/.test(text) && p.direction !== 'in';
     const cashPayment =
       !atm && /\b(?:in cash|using cash|paid cash|cash payment|by cash|cash$)\b/.test(text);
-    const named = accounts
-      .filter((a) => mentions(raw, a.name))
-      .sort((a, b) => text.indexOf(norm(a.name)) - text.indexOf(norm(b.name)));
     const cardPayment =
       /\b(?:card (?:bill|payment|repayment)|cc payment|cc bill|credit card dues|payment received thank you)\b/.test(
         text,
       );
-    const known =
-      accounts.find((a) => a.id === selected) ?? findAccount(accounts, p.account ?? '', memory);
-    const masked = byEnding(accounts, mask, memory);
-    const transfer =
+    const explicitTransfer =
       atm ||
       cardPayment ||
       !!p.destination ||
       p.type === 'transfer' ||
-      /\b(?:self transfer|own account|transferred|transfer from|transfer to)\b/.test(text) ||
+      /\b(?:self transfer|own account|transferred|transfer from|transfer to)\b/.test(text);
+    // A credit card may share its issuer's name with a bank account.
+    // Android sends a merchant description and a separate account ending.
+    const creditCard = !explicitTransfer && /\bcredit card\b/.test(text);
+    const nameText =
+      source === 'notification' ? '' : explicitTransfer ? raw : paymentAccountText(raw);
+    const named = accounts
+      .filter((a) => (!creditCard || a.card) && mentions(nameText, a.name))
+      .sort((a, b) => text.indexOf(norm(a.name)) - text.indexOf(norm(b.name)));
+    const known =
+      accounts.find((a) => a.id === selected) ?? findAccount(accounts, p.account ?? '', memory);
+    const ending = byEnding(accounts, mask, memory);
+    const masked = creditCard && !ending?.card ? undefined : ending;
+    const transfer =
+      explicitTransfer ||
       (named.length === 2 && /\b(?:transfer|from|to)\b/.test(text)) ||
       (!!(known ?? masked) &&
         named.some((a) => a.id !== (known ?? masked)?.id) &&
-        /\b(?:transfer|imps|neft)\b/.test(text));
-    const bank = accounts.filter((a) => !a.card && a.type !== 'cash');
-    const inferred = known ?? masked ?? (mask ? undefined : transfer ? named[0] : only(named));
+        /\b(?:transfer(?! details)|imps|neft)\b/.test(text));
+    // Match each payment independently. A merchant can be paid from different
+    // accounts, even when the amount and category repeat.
+    const byName = transfer
+      ? named[0]
+      : only(named.filter((a) => !mentions(p.party ?? '', a.name)));
+    const inferred = known ?? masked ?? (mask || p.account ? undefined : byName);
     const incoming = p.direction === 'in';
     let kind: Kind = transfer
       ? 'transfer'
@@ -221,18 +213,12 @@ export function suggestPayments(
     const prior = merchant ? history.get(key) : undefined;
     const rule = merchant ? memory.merchants[key] : undefined;
     const last = prior?.last;
-    const remembered = accounts.find((a) => a.id === (rule?.account ?? last?.account_id));
-    const defaultAccount =
-      mask || p.account
-        ? undefined
-        : (remembered ?? only(accounts.filter((a) => !a.card || kind === 'expense')));
-    let account = cashPayment && !known ? wallet : ((inferred ?? defaultAccount)?.id ?? '');
+    let account = cashPayment && !known ? wallet : (inferred?.id ?? '');
     let destination = '',
       related = '';
     if (transfer) {
       const other = findAccount(accounts, p.destination ?? '', memory);
       if (atm) {
-        account = (inferred ?? only(bank))?.id ?? '';
         destination = wallet;
       } else if (cardPayment) {
         const card =
@@ -241,10 +227,7 @@ export function suggestPayments(
           only(accounts.filter((a) => a.card));
         destination = other?.id ?? card?.id ?? '';
         account =
-          (!inferred?.card ? inferred?.id : undefined) ??
-          named.find((a) => !a.card)?.id ??
-          only(bank)?.id ??
-          '';
+          (!inferred?.card ? inferred?.id : undefined) ?? named.find((a) => !a.card)?.id ?? '';
       } else {
         destination = other?.id ?? named.find((a) => a.id !== account)?.id ?? '';
         if (incoming && (known || masked) && !other)
@@ -310,9 +293,7 @@ export function suggestPayments(
                 ? 'Check the statement category.'
                 : ['transfer', 'refund', 'emi', 'collection', 'buy'].includes(kind)
                   ? 'Confirm the match before recording.'
-                  : !inferred && !cashPayment && !remembered && account
-                    ? 'Confirm the suggested account.'
-                    : '');
+                  : '');
     return {
       id: crypto.randomUUID(),
       reference: p.reference,
@@ -333,20 +314,6 @@ export function suggestPayments(
       recurring: (prior?.months.size ?? 0) >= 2 && last?.amount === p.amount,
     };
   });
-}
-
-export function learn(memory: Memory, d: Draft) {
-  if (
-    d.mask.length === 4 &&
-    d.account &&
-    d.account !== CASH_SHORTCUT &&
-    d.kind !== 'transfer' &&
-    d.kind !== 'buy'
-  )
-    memory.accounts[d.mask] = d.account;
-  if (d.merchant && ['expense', 'income', 'refund'].includes(d.kind) && d.category) {
-    memory.merchants[d.kind + '/' + d.merchant] = { category: d.category, account: d.account };
-  }
 }
 
 export function problem(d: Draft, data: Dataset, today: string) {

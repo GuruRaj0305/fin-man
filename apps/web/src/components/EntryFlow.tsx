@@ -41,16 +41,11 @@ function readStep(stage: HTMLElement, currency: string) {
     if (!value) continue;
     const money = field.closest('.amount-input') ? parseAmount(value, -Infinity) : undefined;
     const formatted =
-      field.type === 'month'
-        ? new Date(value + '-01T00:00:00').toLocaleDateString('en-IN', {
-            month: 'long',
-            year: 'numeric',
-          })
-        : field.type === 'date'
-          ? displayDate(value)
-          : money !== undefined
-            ? formatMoney(money, currency)
-            : value;
+      field.type === 'date'
+        ? displayDate(value)
+        : money !== undefined
+          ? formatMoney(money, currency)
+          : value;
     lines.push(label && label !== stage.dataset.label ? label + ' · ' + formatted : formatted);
   }
   return lines;
@@ -449,18 +444,16 @@ export function PickStep({
   );
 }
 
-export function TimelineStep({ month, date }: { month?: string; date?: string }) {
+export function TimelineStep({ date }: { date?: string }) {
   const flow = useFlow();
-  const [value, setValue] = useState(month ?? date ?? '');
-  const label = month ? 'Month' : 'Target date';
-  const choices = month ? [0, 1, 2] : [3, 6, 12];
+  const [value, setValue] = useState(date ?? '');
+  const label = 'Target date';
   return (
     <Step id="timeline" label={label}>
       {flow && (
         <div className="quick-dates">
-          {choices.map((n) => {
-            const v = addMonths(month ? month + '-01' : today(), n);
-            const next = month ? v.slice(0, 7) : v;
+          {[3, 6, 12].map((n) => {
+            const next = addMonths(today(), n);
             return (
               <button
                 type="button"
@@ -471,14 +464,7 @@ export function TimelineStep({ month, date }: { month?: string; date?: string })
                   flow.next();
                 }}
               >
-                {month
-                  ? new Date(v + 'T00:00:00').toLocaleDateString('en-IN', {
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                  : n === 12
-                    ? '1 year'
-                    : n + ' months'}
+                {n === 12 ? '1 year' : n + ' months'}
               </button>
             );
           })}
@@ -486,8 +472,8 @@ export function TimelineStep({ month, date }: { month?: string; date?: string })
       )}
       <Field label={label}>
         <input
-          type={month ? 'month' : 'date'}
-          name={month ? 'month' : 'target_date'}
+          type="date"
+          name="target_date"
           required
           value={value}
           onChange={(e) => setValue(e.target.value)}

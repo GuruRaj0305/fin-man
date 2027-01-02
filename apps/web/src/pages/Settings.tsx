@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Upload, Plus, ShieldCheck, Moon, Database, Pencil } from 'lucide-react';
+import { Download, Upload, Plus, Moon, Database, Pencil } from 'lucide-react';
 import {
   backupSchema,
   currencies,
@@ -13,11 +13,12 @@ import {
   type Transaction,
 } from '@folio/shared';
 import { useWorkspace } from '../App';
-import { api, download, useSave, today } from '../lib';
+import { download, useSave, today } from '../lib';
 import { CategoryDialog } from '../components/forms';
+import { GuideSettings } from '../onboarding/Guide';
 import { PageHeading, SectionTitle, Field, Dialog, DeleteButton, str } from '../components/ui';
 export function SettingsPage() {
-  const { data, theme, setTheme, user } = useWorkspace(),
+  const { data, theme, setTheme } = useWorkspace(),
     [searchParams, setSearchParams] = useSearchParams(),
     save = useSave(),
     [category, setCategory] = useState<Category | true | null>(null),
@@ -71,34 +72,33 @@ export function SettingsPage() {
           {notice}
         </p>
       )}
-      <div className="settings-grid">
-        <section className="panel">
-          <SectionTitle title="Workspace preferences" action={<Moon size={20} />} />
-          <p className="muted">Choose your appearance and workspace currency.</p>
-          <Field label="Appearance">
-            <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-              <option value="system">Follow system</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </Field>
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setError('');
-              setNotice('');
-              try {
-                await save.mutateAsync({
-                  path: '/settings/currency',
-                  method: 'PUT',
-                  body: { currency: str(new FormData(event.currentTarget), 'currency') },
-                });
-                setNotice('Currency updated throughout your workspace. Amounts are unchanged.');
-              } catch (e) {
-                setError((e as Error).message);
-              }
-            }}
-          >
+      <section className="panel">
+        <SectionTitle title="Workspace preferences" action={<Moon size={20} />} />
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setError('');
+            setNotice('');
+            try {
+              await save.mutateAsync({
+                path: '/settings/currency',
+                method: 'PUT',
+                body: { currency: str(new FormData(event.currentTarget), 'currency') },
+              });
+              setNotice('Currency updated throughout your workspace. Amounts are unchanged.');
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        >
+          <div className="settings-grid">
+            <Field label="Appearance">
+              <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+                <option value="system">Follow system</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </Field>
             <Field label="Currency">
               <select name="currency" key={data.currency} defaultValue={data.currency}>
                 {currencies.map((code) => (
@@ -108,38 +108,18 @@ export function SettingsPage() {
                 ))}
               </select>
             </Field>
-            <p className="hint">
-              Applies to all accounts, transactions, loans, investments, goals and budgets. Existing
-              amounts stay the same; no exchange-rate conversion is applied. Recorded loan history
-              and pending shared loan requests lock the currency so balances remain consistent.
-            </p>
-            <button className="btn secondary" disabled={save.isPending || !navigator.onLine}>
-              {save.isPending ? 'Saving…' : 'Apply currency'}
-            </button>
-          </form>
-        </section>
-        <section className="panel">
-          <SectionTitle title="Your private space" action={<ShieldCheck size={20} />} />
-          <p className="muted">
-            Signed in as {user.name} (+91 {user.mobile}). A one-time code verifies each new sign-in.
-          </p>
-          <div className="settings-buttons">
-            <button
-              className="text-btn danger"
-              onClick={async () => {
-                try {
-                  await api('/auth/logout-all', 'POST', {});
-                  window.location.reload();
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
-            >
-              Log out everywhere
-            </button>
           </div>
-        </section>
-      </div>
+          <p className="hint">
+            Applies to all accounts, transactions, loans, investments, goals and budgets. Existing
+            amounts stay the same; no exchange-rate conversion is applied. Recorded loan history and
+            pending shared loan requests lock the currency so balances remain consistent.
+          </p>
+          <button className="btn secondary" disabled={save.isPending || !navigator.onLine}>
+            {save.isPending ? 'Saving…' : 'Apply currency'}
+          </button>
+        </form>
+      </section>
+      <GuideSettings />
       <section className="panel">
         <SectionTitle
           title="Your data belongs to you"

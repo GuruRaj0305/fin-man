@@ -1,35 +1,27 @@
-import { openDB, type DBSchema } from 'idb';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { type ActivityInbox, type InboxChange } from '@folio/shared';
 import { useWorkspace } from '../App';
-import { useSave } from '../lib';
-import { asTransaction, emptyMemory, learn, type Memory, type Draft } from './suggest';
+import { api, useSave } from '../lib';
+import { asTransaction, type Draft } from './suggest';
 
-type Inbox = { drafts: Draft[]; memory: Memory; learning: boolean };
-interface LocalActivity extends DBSchema {
-  inboxes: { key: string; value: Inbox };
-}
-const empty = (): Inbox => ({ drafts: [], memory: emptyMemory(), learning: true });
-function open() {
-  return openDB<LocalActivity>('folio-activity', 1, {
-    upgrade(db) {
-      db.createObjectStore('inboxes');
-    },
-  });
-}
-async function read(key: string) {
-  const db = await open();
-  try {
-    return (await db.get('inboxes', key)) ?? empty();
-  } finally {
-    db.close();
-  }
-}
 export function useInbox() {
   const { user, data } = useWorkspace();
   const key = JSON.stringify([user.id, user.created_at, data.currency]);
+  const queryKey = ['smart', key];
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ['smart', key], queryFn: () => read(key), staleTime: 0 });
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) =>
+      api<ActivityInbox>(
+        '/activity/inbox?userId=' + user.id + '&currency=' + data.currency,
+        'GET',
+        undefined,
+        signal,
+      ),
+    staleTime: 0,
+  });
+  const inbox = query.data;
   const save = useSave();
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -40,47 +32,44 @@ export function useInbox() {
     };
     return () => channel.close();
   }, [client, key, user.id]);
-
-  async function update(change: (current: Inbox) => void) {
-    const db = await open();
+  function notifyTabs() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('folio-activity/' + key);
+    channel.postMessage('changed');
+    channel.close();
+  }
+  const workspace = { userId: user.id, currency: data.currency };
+  async function update(change: InboxChange) {
+    if (!inbox) throw new Error('Wait for Smart Activity to load.');
     try {
-      const tx = db.transaction('inboxes', 'readwrite');
-      const current = (await tx.store.get(key)) ?? empty();
-      change(current);
-      await tx.store.put(current, key);
-      await tx.done;
-      client.setQueryData(['smart', key], current);
-      if (typeof BroadcastChannel !== 'undefined') {
-        const channel = new BroadcastChannel('folio-activity/' + key);
-        channel.postMessage('changed');
-        channel.close();
-      }
-    } finally {
-      db.close();
+      const next = await api<ActivityInbox>('/activity/inbox', 'PUT', {
+        ...workspace,
+        revision: inbox.revision,
+        change,
+      });
+      await client.cancelQueries({ queryKey });
+      client.setQueryData<ActivityInbox>(queryKey, (prev) =>
+        prev && prev.revision > next.revision ? prev : next,
+      );
+      notifyTabs();
+      return next;
+    } catch (e) {
+      await client.invalidateQueries({ queryKey });
+      throw e;
     }
   }
   function add(drafts: Draft[]) {
-    return update((inbox) => {
-      if (inbox.drafts.length + drafts.length > 1000)
-        throw new Error(
-          'Review or ignore pending items before adding more. This device holds up to 1,000 drafts.',
-        );
-      inbox.drafts.unshift(...drafts);
-    });
+    return update({ action: 'add', drafts });
   }
   function remove(ids: string[]) {
-    const keys = new Set(ids);
-    return update((inbox) => {
-      inbox.drafts = inbox.drafts.filter((d) => !keys.has(d.id));
-    });
+    return update({ action: 'remove', ids });
   }
   async function approve(items: Draft[], distinct = false, original?: Draft) {
-    if (!items.length) throw new Error('Select at least one payment.');
-    const latest = await read(key);
-    const byId = new Map(latest.drafts.map((d) => [d.id, d]));
+    if (!items.length || !inbox) throw new Error('Select at least one payment.');
+    const byId = new Map(inbox.drafts.map((d) => [d.id, d]));
     if (items.some((d) => JSON.stringify(byId.get(d.id)) !== JSON.stringify(original ?? d)))
-      throw new Error('Another tab changed the inbox. Refresh Activity.');
-    const identity = { userId: user.id, currency: data.currency };
+      throw new Error('This draft has changed. Reopen it to review the latest version.');
+    const identity = { ...workspace, inboxRevision: inbox.revision };
     const d = items[0];
     const capture = { ...identity, id: d.id, reference: d.reference || undefined, distinct };
     const common = { amount: d.amount, date: d.date, account_id: d.account, capture };
@@ -116,15 +105,13 @@ export function useInbox() {
           },
         });
       }
+      notifyTabs();
     } catch (e) {
       await client.invalidateQueries({ queryKey: ['snapshot', user.id] });
       throw e;
+    } finally {
+      await client.invalidateQueries({ queryKey });
     }
-    const approved = new Set(items.map((d) => d.id));
-    await update((inbox) => {
-      if (inbox.learning) for (const row of items) learn(inbox.memory, row);
-      inbox.drafts = inbox.drafts.filter((d) => !approved.has(d.id));
-    });
   }
-  return { inbox: query.data, failed: query.isError, update, add, remove, approve };
+  return { inbox, failed: query.isError, retry: query.refetch, update, add, remove, approve };
 }
