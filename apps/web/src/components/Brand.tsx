@@ -1,11 +1,19 @@
 import { Link } from 'react-router-dom';
 
+export const productName: string = import.meta.env.VITE_PRODUCT_NAME;
+const site = 'https://foliosmart.app';
+
 export function SmartSiteNotice() {
-  if (import.meta.env.VITE_FOLIO_SMART_SITE !== '1') return null;
+  if (
+    import.meta.env.VITE_FOLIO_SMART_SITE !== '1' ||
+    location.protocol !== 'https:' ||
+    location.origin === site
+  )
+    return null;
   return (
     <div className="smart-site-notice">
-      <strong>Folio Smart</strong>
-      <span>Changes here also affect your records on fin.gururajhr.in.</span>
+      <strong>Folio Smart has moved.</strong>
+      <a href={site}>Continue at foliosmart.app</a>
     </div>
   );
 }
@@ -14,7 +22,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
     <Link
       to="/"
       className={compact ? 'brand mobile-only' : 'brand'}
-      aria-label={compact ? 'Folio overview' : 'Folio'}
+      aria-label={compact ? productName + ' overview' : productName}
     >
       {!compact && (
         <span className="brand-symbol">
@@ -22,7 +30,8 @@ export function Brand({ compact = false }: { compact?: boolean }) {
         </span>
       )}
       <span>
-        folio<span className="brand-dot">.</span>
+        {productName.toLowerCase()}
+        <span className="brand-dot">.</span>
       </span>
     </Link>
   );

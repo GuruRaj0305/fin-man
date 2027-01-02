@@ -3,7 +3,8 @@ pages_build_output_dir = "./dist"
 compatibility_date = "2025-10-01"
 send_metrics = false
 
-# Only the smart project's production branch can reach the dedicated API.
+# foliosmart.app is attached to the smart production branch in Pages.
+# Only that branch can reach the dedicated API.
 [[services]]
 binding = "API"
 service = "folio-finance-smart-api"

@@ -269,12 +269,12 @@ describe('authentication and security', () => {
     const prod = {
       ...env(),
       ENVIRONMENT: 'production',
-      APP_ORIGIN: 'https://finance.example',
+      APP_ORIGIN: 'https://foliosmart.app',
       FOLIO_OWNER_MOBILE: mobile,
     };
     const post = (path: string, body: unknown, config = prod) =>
       request(
-        'https://finance.example/api/v1/auth/' + path,
+        prod.APP_ORIGIN + '/api/v1/auth/' + path,
         {
           method: 'POST',
           headers: {

@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import { readFileSync } from 'node:fs';
 
 const smart = process.argv.includes('--smart');
-const origin = smart ? 'https://smfin.gururajhr.in' : 'https://fin.gururajhr.in';
+const origin = smart ? 'https://foliosmart.app' : 'https://fin.gururajhr.in';
 const dist = '.local/smart-pages/dist/';
 const exactFile = (file) => {
   const expected = readFileSync(dist + file);

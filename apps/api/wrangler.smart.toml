@@ -13,5 +13,5 @@ database_name = "folio-finance"
 database_id = "f16c77c7-bd64-479d-8f4d-109afbf727c8"
 
 [vars]
-APP_ORIGIN = "https://smfin.gururajhr.in"
+APP_ORIGIN = "https://foliosmart.app"
 ENVIRONMENT = "production"

@@ -17,7 +17,7 @@ test('mobile card setup, purchase, refund and payment refresh balances and repor
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/transactions');
   const mobile = page.getByRole('navigation', { name: 'Mobile navigation' });
-  const home = page.getByRole('banner').getByRole('link', { name: 'Folio overview' });
+  const home = page.getByRole('banner').getByRole('link', { name: /^Folio( Smart)? overview$/ });
   const cards = mobile.getByRole('link', { name: 'Credit cards', exact: true });
   await expect(mobile.getByRole('link').first()).toHaveAccessibleName('Credit cards');
   await expect(mobile.getByRole('link', { name: 'Overview' })).toHaveCount(0);

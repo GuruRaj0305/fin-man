@@ -70,14 +70,14 @@ jobs:
           retention-days: 1
 
   deploy:
-    name: Publish smfin.gururajhr.in
+    name: Publish foliosmart.app
     needs: [web, android]
     if: github.repository == 'GuruRaj0305/fin-man' && github.ref == 'refs/heads/smart' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
       name: smart
-      url: https://smfin.gururajhr.in
+      url: https://foliosmart.app
     concurrency:
       group: deploy-folio-smart
       cancel-in-progress: false
@@ -122,19 +122,29 @@ jobs:
           else
             echo "Skipped because a newer smart commit exists." >> "$GITHUB_STEP_SUMMARY"
           fi
-      # A one-off opt-in bound to the approved commit in the smart environment.
-      # Stage only 0014 so this can never apply other pending D1 migrations.
-      - name: Apply the approved bank account endings table
-        if: steps.release.outputs.current == 'true' && github.sha == vars.FOLIO_ENDINGS_MIGRATION_SHA
+      - name: Check the Smart domain, sign-in configuration and database
+        if: steps.release.outputs.current == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_LOG_PATH: ${{ runner.temp }}/wrangler-endings.log
         run: |
-          mkdir -p .local/endings-release/migrations
-          cp apps/api/wrangler.smart.toml .local/endings-release/wrangler.toml
-          cp apps/api/migrations/0014_account_endings.sql .local/endings-release/migrations/
-          node scripts/worker.mjs d1 migrations apply DB --remote --config ../../.local/endings-release/wrangler.toml
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || exit 1
+          node scripts/worker.mjs d1 migrations list DB --remote --config wrangler.smart.toml
+          node scripts/worker.mjs secret list --config wrangler.smart.toml --format json | node scripts/check-otp.mjs
+          # Confirm the new host serves the Smart project before switching write origins.
+          curl --fail --silent --show-error --max-time 30 https://foliosmart.app/manifest.webmanifest | jq -e '.short_name == "Folio Smart"'
+      # The shared database may only receive these additive migrations for the designated release.
+      - name: Prepare the approved mobile sign-in, onboarding and inbox schema
+        if: steps.release.outputs.current == 'true' && github.sha == vars.FOLIO_SMART_MIGRATION_SHA
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node scripts/worker.mjs d1 time-travel info DB --config wrangler.smart.toml
+          mkdir -p .local/smart-release/migrations
+          cp apps/api/wrangler.smart.toml .local/smart-release/wrangler.toml
+          cp apps/api/migrations/{0015_mobile_otp,0016_workspace_onboarding,0017_smart_inbox}.sql .local/smart-release/migrations/
+          node scripts/worker.mjs d1 migrations apply DB --remote --config ../../.local/smart-release/wrangler.toml
       - name: Check database compatibility and deploy Smart Worker and Pages
         if: steps.release.outputs.current == 'true'
         env:
@@ -147,7 +157,6 @@ jobs:
             --command 'SELECT user_id,reference,movement_id,collection_id,investment_id FROM payment_references LIMIT 0'
           node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
             --command 'SELECT account_id,last_four FROM account_endings LIMIT 0'
-          node scripts/worker.mjs secret list --config wrangler.smart.toml --format json | node scripts/check-otp.mjs
           node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
             --command 'SELECT mobile,mobile_verified_at,onboarding FROM users LIMIT 0'
           node scripts/worker.mjs d1 execute DB --remote --config wrangler.smart.toml \
@@ -162,5 +171,5 @@ jobs:
         if: steps.release.outputs.current == 'true'
         run: |
           node scripts/smoke-production.mjs --smart
-          echo "Published $GITHUB_SHA to https://smfin.gururajhr.in" >> "$GITHUB_STEP_SUMMARY"
-          echo "[Download Folio Smart 1.0.$GITHUB_RUN_NUMBER](https://smfin.gururajhr.in/folio-smart.apk)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $GITHUB_SHA to https://foliosmart.app" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Download Folio Smart 1.0.$GITHUB_RUN_NUMBER](https://foliosmart.app/folio-smart.apk)" >> "$GITHUB_STEP_SUMMARY"

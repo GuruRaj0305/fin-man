@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, BadgeCheck, Check, Loader2, UserRound } from 'lucide-react';
-import { Brand, SmartSiteNotice } from '../components/Brand';
+import { Brand, productName, SmartSiteNotice } from '../components/Brand';
 import { ProfileLines } from '../components/ProfileLines';
 import { api, ApiError } from '../lib';
 import './WorkspaceSetup.css';
@@ -65,7 +65,7 @@ export function WorkspaceSetup({ mobile, ticket, onChangeNumber, onComplete }: S
       <main>
         <SmartSiteNotice />
         <h1 ref={heading} tabIndex={-1}>
-          Welcome to Folio.
+          Welcome to {productName}.
         </h1>
         <p>Add your name to finish setting up your workspace.</p>
         <div className="setup-card">

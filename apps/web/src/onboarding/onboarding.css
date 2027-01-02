@@ -532,10 +532,12 @@ dialog.welcome-tour {
     display: none;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 440px) {
   .first-steps .setup-header .brand > span + span {
     display: none;
   }
+}
+@media (max-width: 380px) {
   .guide-actions {
     flex-direction: column;
     align-items: stretch;

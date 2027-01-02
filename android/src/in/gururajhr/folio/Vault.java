@@ -19,7 +19,7 @@ import org.json.JSONObject;
 
 /** Encrypted, device-only queue. All read/modify/write operations share one lock. */
 final class Vault {
-  static final String ORIGIN = "https://smfin.gururajhr.in";
+  static final String ORIGIN = "https://foliosmart.app";
   private static final String ALIAS = "folio.alerts.v1";
   private static final String PROVIDER = "AndroidKeyStore";
   private static SecretKey key;

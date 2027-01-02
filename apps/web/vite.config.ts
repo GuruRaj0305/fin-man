@@ -4,7 +4,9 @@ import { env } from 'node:process';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 const smartSite = env.VITE_FOLIO_SMART_SITE === '1';
+const productName = smartSite ? 'Folio Smart' : 'Folio';
 export default defineConfig({
+  define: { 'import.meta.env.VITE_PRODUCT_NAME': JSON.stringify(productName) },
   plugins: [
     react(),
     ocrAssets(),
@@ -12,8 +14,8 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'maskable-512.png'],
       manifest: {
-        name: smartSite ? 'Folio Smart · Personal Finance' : 'Folio · Personal Finance',
-        short_name: smartSite ? 'Folio Smart' : 'Folio',
+        name: productName + ' · Personal Finance',
+        short_name: productName,
         description: 'Your finances, in focus.',
         theme_color: '#173e35',
         background_color: '#f5f6f2',

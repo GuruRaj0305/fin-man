@@ -32,12 +32,14 @@ async function chooseChoice(page: Page, label: string, text: string) {
     .click();
 }
 test('first run verifies by OTP, signs out, and logs in', async ({ page }) => {
+  const product = process.env.VITE_FOLIO_SMART_SITE === '1' ? 'Folio Smart' : 'Folio';
   await page.goto('/');
+  await expect(page).toHaveTitle(product + ' · Personal finance');
   await expect(page.getByRole('heading', { name: 'Set up Folio' })).toBeVisible();
   await expect(page.locator('input[type=password], input[type=email]')).toHaveCount(0);
   await verifyNumber(page, '+91 ' + ownerMobile);
   await expect(page).toHaveURL(/\/welcome$/);
-  await expect(page.getByRole('heading', { name: 'Welcome to Folio.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome to ' + product + '.' })).toBeVisible();
   await expect(page.locator('.auth-story, input[type=password], input[type=email]')).toHaveCount(0);
   const name = page.getByLabel('Your name', { exact: true });
   const create = page.getByRole('button', { name: 'Create my workspace' });

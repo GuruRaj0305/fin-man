@@ -1168,6 +1168,7 @@ button.danger:focus-visible {
 }
 .brand {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 10px;
   font-size: 29px;

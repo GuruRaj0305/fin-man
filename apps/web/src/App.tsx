@@ -33,7 +33,7 @@ import {
 } from '@folio/shared';
 import { api, useSnapshot, useOverview, today, type Overview } from './lib';
 import { Loading, ErrorState } from './components/ui';
-import { Brand, SmartSiteNotice } from './components/Brand';
+import { Brand, productName, SmartSiteNotice } from './components/Brand';
 import { WorkspaceSetup } from './pages/WorkspaceSetup';
 import { FirstSteps } from './onboarding/FirstSteps';
 import { isEmptyWorkspace } from './onboarding/checklist';
@@ -140,7 +140,7 @@ export function App() {
       )}
       {refresh && (
         <div className="update-banner">
-          A fresh version of Folio is ready.
+          A fresh version of {productName} is ready.
           <button onClick={() => void updateServiceWorker(true)}>Update app</button>
           <button aria-label="Dismiss update" onClick={() => setRefresh(false)}>
             <X size={15} />
@@ -311,8 +311,8 @@ function Auth({ status }: { status: AuthStatus }) {
               : linking
                 ? 'Link your mobile'
                 : status.needs_setup
-                  ? 'Set up Folio'
-                  : 'Sign in to Folio'}
+                  ? 'Set up ' + productName
+                  : 'Sign in to ' + productName}
           </h2>
           <p aria-live="polite">
             {challenge
@@ -655,7 +655,7 @@ function WorkspaceApp({
             {install && (
               <button
                 className="icon-btn"
-                aria-label="Install Folio"
+                aria-label={'Install ' + productName}
                 onClick={async () => {
                   await (install as Event & { prompt: () => Promise<void> }).prompt();
                   setInstall(null);
@@ -760,7 +760,7 @@ function WorkspaceApp({
         </main>
         <footer className="page-footer">
           <span>Made for a little more peace of mind.</span>
-          <span>Folio · Personal finance</span>
+          <span>{productName} · Personal finance</span>
         </footer>
       </div>
       <button
