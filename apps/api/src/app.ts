@@ -127,7 +127,13 @@ export function createApp(env: Env) {
       if (req.get('X-Finance-Client') !== 'web')
         return fail(res, 'CSRF', 'Missing application request header', 403);
       const origin = req.get('Origin');
-      if (origin && origin !== env.APP_ORIGIN)
+      // Both custom domains use this Worker during the transition. Each one
+      // must receive writes from its own origin, never from the other site.
+      const sameHost = !env.ADDITIONAL_APP_ORIGIN || origin === 'https://' + req.get('Host');
+      if (
+        origin &&
+        (!sameHost || (origin !== env.APP_ORIGIN && origin !== env.ADDITIONAL_APP_ORIGIN))
+      )
         return fail(res, 'CSRF', 'Request origin is not allowed', 403);
       if (!req.get('Content-Type')?.startsWith('application/json'))
         return fail(res, 'CONTENT_TYPE', 'Use application/json', 400);

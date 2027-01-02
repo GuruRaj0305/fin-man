@@ -117,6 +117,42 @@ describe('authentication and security', () => {
     await json('/auth/login', 'POST', { email: ownerEmail, password });
     expect((await req('/accounts')).status).toBe(200);
   });
+  it('accepts each Smart origin only on its own host during the domain transition', async () => {
+    const original = 'https://smfin.gururajhr.in';
+    const apex = 'https://foliosmart.app';
+    const config = {
+      ...env(),
+      ENVIRONMENT: 'production',
+      APP_ORIGIN: original,
+      ADDITIONAL_APP_ORIGIN: apex,
+    };
+    const login = (host: string, origin: string, client = 'web') =>
+      request(
+        host + '/api/v1/auth/login',
+        {
+          method: 'POST',
+          headers: {
+            Host: new URL(host).host,
+            Origin: origin,
+            'Content-Type': 'application/json',
+            'X-Finance-Client': client,
+          },
+          body: JSON.stringify({ email: ownerEmail, password }),
+        },
+        config,
+      );
+    await setup();
+    for (const site of [original, apex]) {
+      const ok = await login(site, site);
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get('set-cookie')).toContain('__Host-folio_session');
+      expect(ok.headers.get('set-cookie')).not.toContain('Domain=');
+      expect((await login(site, site, '')).status).toBe(403);
+      expect((await login(site, site === original ? apex : original)).status).toBe(403);
+      expect((await login(site, 'https://other.example')).status).toBe(403);
+    }
+    expect((await login('https://other.example', 'https://other.example')).status).toBe(403);
+  });
   it('rejects cross-origin writes, missing CSRF header and invalid JSON inputs', async () => {
     expect(
       (await req('/auth/setup', 'POST', ownerCredentials, { headers: { 'X-Finance-Client': '' } }))
